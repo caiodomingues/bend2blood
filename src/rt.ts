@@ -3,6 +3,8 @@ import * as path from "node:path";
 import type { Kind } from "./ir.ts";
 
 export const RT_DIR = path.join(import.meta.dir, "..", "rt");
+/** Files that a library has besides those of rt, or instead of them. */
+const LIBRARY_DIR = path.join(import.meta.dir, "..", "library");
 
 /** `// bend <def> <hash>` above a function makes it the native version of that def. */
 export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline(?:\(always\))? )?pub fn (\w+)\(([^)]*)\)/gm;
@@ -30,9 +32,11 @@ export type Runtime = {
   /** True when the function also takes the event loop, and the continuation last. */
   uses_loop(fn: string): boolean;
   fails(fn: string): boolean;
-  /** C functions that the package must declare. */
-  readonly symbols: readonly string[];
+  /** C functions that a package with these files must declare. */
+  symbols(files: Iterable<string>): string[];
   readonly files: ReadonlyMap<string, string>;
+  /** The same for a library. */
+  readonly library: ReadonlyMap<string, string>;
 };
 
 export function runtime_read(): Runtime {
@@ -48,7 +52,6 @@ export function runtime_read(): Runtime {
   const heap = new Map<string, string>();
   const words = new Set<string>();
   const types = new Map<string, { args: Held[]; ret: Held }>();
-  const symbols: string[] = [];
   for (const text of files.values()) {
     for (const [, def, hash, fn] of text.matchAll(NATIVE)) natives.set(def, { fn, hash });
     for (const [, name, tag] of text.matchAll(CTOR)) ctors.set(name, Number(tag));
@@ -57,7 +60,6 @@ export function runtime_read(): Runtime {
     for (const [, fn, args, ret] of text.matchAll(/pub fn (\w+)\(([^)]*)\) -> (u64|u32|f32)\b/g)) {
       types.set(fn, { args: [...args.matchAll(/: (u64|u32|f32)\b/g)].map((x) => x[1] as Held), ret: ret as Held });
     }
-    for (const [, c] of text.matchAll(/^ +fn .* = "(\w+)";$/gm)) symbols.push(c);
   }
   const effect_fn = (def: string) => "eff_" + def.replaceAll(".", "_").toLowerCase();
   return {
@@ -81,7 +83,8 @@ export function runtime_read(): Runtime {
     },
     uses_loop: (fn) => heap.get(fn)!.includes("mut io: Loop"),
     fails: (fn) => heap.get(fn)!.includes(" fails "),
-    symbols,
+    symbols: (texts) => [...new Set([...texts].flatMap((text) => [...text.matchAll(/^ +fn .* = "(\w+)";$/gm)].map((x) => x[1])))],
     files,
+    library: new Map([...files, ...fs.readdirSync(LIBRARY_DIR).map((f) => [f, fs.readFileSync(path.join(LIBRARY_DIR, f), "utf8")] as const)]),
   };
 }

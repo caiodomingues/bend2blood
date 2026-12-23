@@ -52,6 +52,14 @@ Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads c
 
 Bend programs recurse as deep as their data. They run on a thread with 4 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
 
+## Libraries
+
+With `--lib`, lowering starts from the exported defs. The printer writes a function with Blood types for each one, in a namespace apart from the code, so that a def named `join` does not clash with the runtime. The names of `rt` and of its C functions start with the package, so that a program can have two libraries.
+
+The wrapper owns the heap and calls the code through `library/call.c`. That file switches to a stack of 4 GiB, and `rt.stop` jumps back to it with a message. The heap is a local of the wrapper, so it is freed either way.
+
+The call stays on the thread of the caller. The first version ran it on a thread with a large stack, as programs do, and lost about 27 KB per call: Blood's allocator does not take back what a thread that Blood did not start leaves behind.
+
 ## Files, network and processes
 
 One loop runs all IO computations on the main thread. An effect tries its system call at once. If the call would block, the computation parks as a `Wait` (`rt/wait.blood`), the loop runs others, and `select` says when to try again. `Process.run` is a `Child` with three pipes in the same loop.
@@ -68,7 +76,7 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 
 `bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks and what the optimizing steps do, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. Those marked `rejected` are programs that Bend does not compile to a native program either, such as those with effects only in JavaScript. A new failure is an error, and so is a listed program that starts to pass.
 
-With `--laws`, lowering starts from the laws of the file. Each side of the equation becomes a def over the variables of the law, and goes through the same steps as any def. If all variables are `Nat`, the printed test runs both sides on every combination of small numbers. Otherwise it runs a def that makes values of each type from a seed and a size (`src/laws.ts`). `rt.same` compares the results.
+The programs in `test/libs` are Blood apps that call a library. With `--laws`, lowering starts from the laws of the file. Each side of the equation becomes a def over the variables of the law, and goes through the same steps as any def. If all variables are `Nat`, the printed test runs both sides on every combination of small numbers. Otherwise it runs a def that makes values of each type from a seed and a size (`src/laws.ts`). `rt.same` compares the results.
 
 ## Limits
 

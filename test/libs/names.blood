@@ -1,0 +1,13 @@
+namespace app
+
+priv fn run() needs { names.rt.Sys, std.sys.Stdio } fails { std.sys.IoError, names.Stopped } {
+    std.sys.Stdio.write_out("${names.join(1, 2, 3, 4, 5, 6)?}\n")?
+    std.sys.Stdio.write_out("${names.apply(true)?} ${names.f0(4294967295)?} ${names.go(10, 3, 5)?}\n")?
+}
+
+pub fn main() -> u8 {
+    provide { names.rt.Sys, std.sys.SystemStdio, std.os.Libc } {
+        run() catch { _ => return 1 }
+    }
+    0
+}

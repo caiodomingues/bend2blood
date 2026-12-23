@@ -1,0 +1,10 @@
+namespace rt
+
+/// Ends the call that another program made, which gets the message.
+pub fn stop(message: [u8]) needs { Sys } { Sys.leave(message) }
+
+/// The message of a call that did not finish. length: what Sys.call answered.
+pub fn reason(message: [u8], length: i64) -> str {
+    if length < 0 { return "no memory for the stack" }
+    std.text.from_utf8_lossy(message[0..length.to_u64()])
+}

@@ -1,0 +1,47 @@
+namespace app
+
+priv fn show_transfer(amount: u64, payer: u64, payee: u64) needs { bank.rt.Sys, std.sys.Stdio } fails { std.sys.IoError } {
+    let (a, b) = bank.transfer(amount, payer, payee) catch { bank.Stopped { why } => {
+        std.sys.Stdio.write_out("stopped: ${why}\n")?
+        return ()
+    } }
+    std.sys.Stdio.write_out("${a} ${b}\n")?
+}
+
+priv fn stops(thread: u64) -> u64 needs { bank.rt.Sys } {
+    let stopped: u64 = 0
+    for i in 0..250u64 {
+        let payee: u64 = if i % 4 == thread { 281474976710655 } else { i }
+        let (a, b) = bank.transfer(1, 5, payee) catch { bank.Stopped { why: _ } => {
+            stopped += 1
+            (4u64, i + 1)
+        } }
+        assert a == 4 && b == i + 1
+    }
+    stopped
+}
+
+priv fn run() needs { bank.rt.Sys, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, bank.Stopped } {
+    show_transfer(1, 5, 7)?
+    // the sum does not fit, and then the argument itself does not
+    show_transfer(1, 5, 281474976710655)?
+    show_transfer(0, 0, 281474976710656)?
+    std.sys.Stdio.write_out("${bank.sum_to(200000)?}\n")?
+    std.sys.Stdio.write_out("${bank.leaves(10)?}\n")?
+    let ((c, x), (n, b)) = bank.swap((4294967295, true), (9, (3, false)))?
+    std.sys.Stdio.write_out("${c} ${x} ${n} ${b}\n")?
+    std.sys.Stdio.write_out("${bank.Bank_fee(4200)?}\n")?
+    let stopped: u64 = 0
+    scope {
+        let tasks = [fork { stops(t) } for t in 0..4u64]
+        for t in move tasks { stopped += std.tasks.Task.join_ok(move t) }
+    }
+    std.sys.Stdio.write_out("1000 calls, ${stopped} stopped\n")?
+}
+
+pub fn main() -> u8 {
+    provide { bank.rt.Sys, std.sys.SystemStdio, std.os.Libc, std.tasks.PoolTasks } {
+        run() catch { _ => return 1 }
+    }
+    0
+}

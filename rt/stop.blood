@@ -1,0 +1,9 @@
+namespace rt
+
+/// Ends the program with Bend's message format and status.
+pub fn stop(message: [u8]) needs { Sys } {
+    let _ = Sys.write(2, b"bend: ")
+    let _ = Sys.write(2, message)
+    let _ = Sys.write(2, b"\n")
+    Sys.exit(1)
+}

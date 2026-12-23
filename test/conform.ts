@@ -1,4 +1,4 @@
-// Compiles Bend's own test programs and those in test/programs, runs them, and
+// Compiles Bend's own test programs and those in test/programs, test/laws and test/libs, runs them, and
 // compares the output with the `#|` lines in each file. test/known.tsv lists the programs that do not
 // pass yet: any other failure, or a listed program that now passes, is an error.
 //
@@ -21,6 +21,13 @@ const OWN = "programs";
 const THREADS = [1, 2, 8];
 /** Files in test/laws are compiled with --laws. Their `#|` lines are the laws it skips. */
 const LAWS = "laws";
+/**
+ * Files in test/libs are compiled with --lib and the names in their `#export`
+ * line. The Blood file beside each one is a program that calls them.
+ */
+const LIBS = "libs";
+/** Directories here, not in Bend's own tests. */
+const HERE = [OWN, LAWS, LIBS];
 /** Output of the checker itself, not of a compiled program. */
 const CHECKER = /SOME PROOFS|ALL PROOFS|^Error/m;
 
@@ -52,13 +59,17 @@ const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replac
 async function check(name: string, dir: string, flags = values.release ? [] : ["--debug"]): Promise<Result> {
   const own = name.startsWith(OWN + "/");
   const laws = name.startsWith(LAWS + "/");
-  const file = path.join(own || laws ? import.meta.dir : TESTS, name + ".bend");
-  const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
+  const lib = name.startsWith(LIBS + "/");
+  const file = path.join(own || laws || lib ? import.meta.dir : TESTS, name + ".bend");
+  const text = fs.readFileSync(file, "utf8");
+  const lines = text.split("\n").filter((l) => l.startsWith("#|"));
   const want = trimmed(lines.map((l) => l.slice(2)).join("\n"));
   if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
   const result = (status: Status, detail = ""): Result => ({ name, status, detail: brief(detail) });
 
-  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, ...flags, ...(laws ? ["--laws"] : [])], ROOT, 60);
+  const mode = laws ? ["--laws"] : lib ? ["--lib", ...text.match(/^#export (.*)$/m)![1].split(" ").flatMap((x) => ["--export", x])] : [];
+  const out = lib ? path.join(dir, path.basename(name)) : dir;
+  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", out, ...flags, ...mode], ROOT, 60);
   if (c.code === 3) return result("unsupported", c.err.replace("bend2blood: not supported yet: ", ""));
   if (c.code === 1 && !c.err.includes("Bun v")) return result("rejected", c.err);
   if (c.code !== 0) return result("crash", c.err.match(/^.*[Ee]rror: .*$/m)?.[0] ?? c.err);
@@ -68,8 +79,9 @@ async function check(name: string, dir: string, flags = values.release ? [] : ["
     const got = trimmed(c.out.split("\n").slice(1).join("\n"));
     return got === want ? result("pass") : result("diff", `got ${brief(got)}, want ${brief(want)}`);
   }
-  const program = "./" + path.basename(name);
-  const b = await run(["blood", "build", "-o", program], dir, 120);
+  if (lib) write_app(dir, path.basename(name), file.replace(/bend$/, "blood"));
+  const program = lib ? "./out" : "./" + path.basename(name);
+  const b = await run(["blood", "build", ...(lib ? ["app"] : []), "-o", program], dir, 120);
   if (b.code !== 0) return result("build", b.err || b.out);
   for (const args of own ? THREADS.map((n) => ["+RTS", "--threads", String(n)]) : [[]]) {
     // one stream for both outputs, so that their order is kept
@@ -83,8 +95,22 @@ async function check(name: string, dir: string, flags = values.release ? [] : ["
   return result("pass");
 }
 
-const names = [...SUITES, OWN, LAWS].flatMap((s) =>
-  fs.readdirSync(path.join(s === OWN || s === LAWS ? import.meta.dir : TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
+/** A workspace with the library and a package that depends on it. */
+function write_app(dir: string, lib: string, main: string): void {
+  fs.mkdirSync(path.join(dir, "app"));
+  fs.copyFileSync(main, path.join(dir, "app/main.blood"));
+  fs.writeFileSync(path.join(dir, "workspace.blood"), `Workspace { members: ["app", "${lib}"] }\n`);
+  fs.writeFileSync(path.join(dir, "app/package.blood"), `Package {
+    name: "app"
+    entry: "app.main"
+    deps: [Dep { name: "${lib}", allow_ffi: true }]
+    ffi: Ffi {}
+}
+`);
+}
+
+const names = [...SUITES, ...HERE].flatMap((s) =>
+  fs.readdirSync(path.join(HERE.includes(s) ? import.meta.dir : TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
 ).filter((n) => positionals.length === 0 || positionals.some((p) => n.includes(p)));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend2blood-"));

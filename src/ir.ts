@@ -126,8 +126,14 @@ export type Program<P extends Phase> = {
     /** show writes the value to standard output. */
     | { $: "value"; main: DefId; show: DefId }
     /** No program, but laws to test. */
-    | { $: "laws"; laws: Law[]; skipped: { name: string; why: string }[] };
+    | { $: "laws"; laws: Law[]; skipped: { name: string; why: string }[] }
+    /** No program, but functions that Blood code can call. */
+    | { $: "library"; exports: Export[] };
 };
+
+/** A type of a value that Blood code and Bend code can hand to each other. */
+export type Port = "u32" | "bool" | "nat" | { pair: [Port, Port] };
+export type Export = { name: string; def: DefId; params: { name: string; type: Port }[]; result: Port };
 
 /**
  * Two defs that must answer the same for any values of the variables. make
@@ -140,6 +146,7 @@ export function entry_defs({ entry: e }: { entry: Program<Phase>["entry"] }): De
   switch (e.$) {
     case "io": return [e.main, e.emit];
     case "value": return [e.main, e.show];
+    case "library": return e.exports.map((x) => x.def);
     case "laws": return e.laws.flatMap((l) => [l.left, l.right, ...l.vars.flatMap((v) => v.make ? [v.make, v.show] : [v.show])]);
   }
 }

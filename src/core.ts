@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
-import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, Locals, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Export, type Local, Locals, type Port, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
 import { lower_laws } from "./laws.ts";
 import type { Runtime } from "./rt.ts";
 
@@ -52,8 +52,10 @@ export function def_hash(book: Bend.Book, name: string): string {
   return crypto.createHash("sha256").update(text).digest("hex").slice(0, 8);
 }
 
-/** With `base`, the program is a test of the laws that book adds to it instead of its main. */
-export function lower(book: Bend.Book, rt: Runtime, base: Bend.Book | null = null): Program<"raw"> {
+/** What to compile. Laws are those that the book adds to base, and exports are names of defs. */
+export type Goal = { $: "main" } | { $: "laws"; base: Bend.Book } | { $: "library"; exports: string[] };
+
+export function lower(book: Bend.Book, rt: Runtime, goal: Goal): Program<"raw"> {
   const defs: Def<"raw">[] = [];
   const codes: DefId[] = [];
   const locals = new Locals();
@@ -487,7 +489,8 @@ export function lower(book: Bend.Book, rt: Runtime, base: Bend.Book | null = nul
     for (const [k, tag] of rt.ctors) {
       if (book.ctrs[k] && ctor(k).tag !== tag) throw new Error(`Base changed the order of ${k}: update rt/ctors.blood`);
     }
-    if (base) {
+    if (goal.$ === "library") return { $: "library", exports: goal.exports.map(exported) };
+    if (goal.$ === "laws") {
       const show = (T: Term) => need(`show value ${Bend.term_key(Bend.term_lower(T))}`, () => {
         const v = local(shape(T));
         const out: Pending = [];
@@ -495,7 +498,7 @@ export function lower(book: Bend.Book, rt: Runtime, base: Bend.Book | null = nul
         return { params: [v], body: wrap(out, { $: "ret", e: { $: "atom", a: ZERO } }) };
       });
       const x = { book, local, bind, wrap, need, shape, packed, show, ctor_tag: (k: string) => ctor(k).tag, fresh: () => opened += 1 };
-      return { $: "laws", ...lower_laws({ ...x, body: (env, t) => body(env, t, [], null) }, base) };
+      return { $: "laws", ...lower_laws({ ...x, body: (env, t) => body(env, t, [], null) }, goal.base) };
     }
     const main = book.tlds.main;
     if (main?.$ !== "Def") throw new Unsupported("a file without main");
@@ -515,6 +518,44 @@ export function lower(book: Bend.Book, rt: Runtime, base: Bend.Book | null = nul
       return { params: [x], body: wrap(out, { $: "ret", e: { $: "atom", a: ZERO } }) };
     });
     return { $: "value", main: def("main"), show };
+  }
+
+  // Library
+  // -------
+
+  function exported(k: string): Export {
+    if (book.tlds[k]?.$ !== "Def") throw new Rejected(`Error: cannot export ${k}: the file has no such def`);
+    const { doms: ds, ret } = Bend.tele_unbind(book, tld(k).T);
+    const params = ds.map((x) => {
+      const [, name, T] = x;
+      if (!is_live(x)) throw new Unsupported(`exporting ${k}: Blood code cannot give the erased ${name}`);
+      return { name, type: port(T, `${k}: ${name}`) };
+    });
+    const result = port(ret, `${k}: its answer`);
+    const id = need(`export ${k}`, () => {
+      const vs = ds.map((x) => local(shape(x[2])));
+      const n = Math.min(ds.length, arity(k));
+      const out: Pending = [];
+      const f = bind(out, call(k, vs.slice(0, n).map(ref)), n === ds.length ? shape(ret) : null);
+      const a = vs.slice(n).reduce((g, v) => bind(out, { $: "apply", xs: [g, ref(v)] }), f);
+      return { params: vs, body: wrap(out, { $: "ret", e: { $: "atom", a } }) };
+    });
+    return { name: k, def: id, params, result };
+  }
+
+  function port(T: Term, what: string): Port {
+    const t = Bend.term_wnf(book, T);
+    if (t.$ === "ADT") {
+      if (t.k === "U32") return "u32";
+      if (t.k === "Bool") return "bool";
+      if (t.k === "Nat") return "nat";
+      if (t.k === "Sigma") {
+        const [a, b] = Bend.tele_unbind(book, Bend.tele_fill(book, book.ctrs.Tuple.T, t.x, Bend.ctx_nil())).doms;
+        if (is_live(a) && is_live(b)) return { pair: [port(a[2], what), port(b[2], what)] };
+      }
+    }
+    const text = Bend.term_show(Bend.term_lower(T)).replace(/\s+/g, " ").slice(0, 60);
+    throw new Unsupported(`exporting ${what} is of type ${text}, and only U32, Bool, Nat and pairs of them can be exported`);
   }
 
   // Show: writes a value in Bend's own syntax, by its type

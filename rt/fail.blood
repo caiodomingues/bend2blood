@@ -30,14 +30,9 @@ pub shareable extern service Sys {
     fn trunc(x: f64) -> f64 = "trunc";
     fn pow(x: f64, y: f64) -> f64 = "pow";
     fn atan2(x: f64, y: f64) -> f64 = "atan2";
-}
-
-/// Ends the program with Bend's message format and status.
-pub fn stop(message: [u8]) needs { Sys } {
-    let _ = Sys.write(2, b"bend: ")
-    let _ = Sys.write(2, message)
-    let _ = Sys.write(2, b"\n")
-    Sys.exit(1)
+    // from library/call.c, which only libraries have
+    fn call(body: |std.ffi.Ctx| -> (), ctx: std.ffi.Ctx, mut message: [u8], stack_bytes: u64) -> i64 = "bend_call";
+    fn leave(message: [u8]) = "bend_leave";
 }
 
 /// Ends the program at once. Nothing is freed: the system does it faster.

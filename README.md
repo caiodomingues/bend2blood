@@ -40,6 +40,54 @@ cd out && blood test --all-reaching --engine native
 
 Bend proves a law about the source. The test looks for mistakes in the compiled code. Laws over `Nat` run on small numbers. Laws over other types run on 400 values made from the type of each variable, with up to 8 levels of constructors, and a failure prints the values. Laws that involve `F32`, functions, arrays, type parameters or conditions are skipped, and the command lists them. A law whose numbers pass 2^48-1 stops the test, since that is the largest `Nat` here.
 
+## Calling Bend from Blood
+
+`--lib` compiles the functions you name with `--export` to a Blood package, named after the file:
+
+```sh
+bun src/cli.ts bank.bend -o bank --lib --export transfer
+```
+
+Put the package in the workspace of your app:
+
+```
+Workspace { members: ["app", "bank"] }
+```
+
+and declare it in the app's `package.blood`:
+
+```
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [Dep { name: "bank", allow_ffi: true }]
+    ffi: Ffi {}
+}
+```
+
+`def transfer(amount: Nat, payer: Nat, payee: Nat) -> Nat & Nat` is then a function with Blood types:
+
+```rust
+pub fn main() -> u8 {
+    provide { bank.rt.Sys, std.sys.SystemStdio, std.os.Libc } {
+        let (payer, payee) = bank.transfer(1, 5, 7) catch {
+            bank.Stopped { why } => {
+                std.sys.Stdio.eprintln(why)
+                return 1
+            }
+        }
+        std.sys.Stdio.eprintln("${payer} ${payee}")
+    }
+    0
+}
+```
+
+- `Nat` becomes `u64`, `U32` becomes `u32`, `Bool` becomes `bool`, and a pair becomes a tuple. Functions with other types cannot be exported yet.
+- What would end a Bend program, such as a `Nat` past 2^48-1 or no memory left, fails with `Stopped` instead. Recursion without an end still crashes the app, once it has used 4 GiB of stack.
+- Each call sets up its own memory, which takes about 60 microseconds. Export a function that does a lot of work, not one to call in a tight loop.
+- A call runs on the thread that made it, also where the Bend code forks. Several threads can call at once.
+- Needs arm64 or x86-64, and clang to build.
+
 ## Speed
 
 On a CPU, between twice as fast as the C that Bend itself produces and twice as slow. That C can also use the GPU, which is much faster on some programs. All 17 of Bend's runtime benchmarks give the right answer. Seconds with 8 threads on an 8-core Mac, CPU only (`--gpu off` for Bend), median of three runs:
