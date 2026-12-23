@@ -1,88 +1,83 @@
 namespace rt
 
-// with the mask, the compiler sees that the conversion cannot fail
-@inline priv fn f(w: u64) -> f32 { std.f32.from_bits((w & MASK).to_u32()) }
-@inline priv fn d(w: u64) -> f64 { f(w).to_f64() }
-@inline priv fn bits(x: f32) -> u64 { x.to_bits().to_u64() }
-
 // bend F32.add 03fb3fe9
-@inline pub fn op_f32_add(a: u64, b: u64) -> u64 { bits(f(a) + f(b)) }
+@inline(always) pub fn op_f32_add(a: f32, b: f32) -> f32 { a + b }
 // bend F32.sub 03fb3fe9
-@inline pub fn op_f32_sub(a: u64, b: u64) -> u64 { bits(f(a) - f(b)) }
+@inline(always) pub fn op_f32_sub(a: f32, b: f32) -> f32 { a - b }
 // bend F32.mul 03fb3fe9
-@inline pub fn op_f32_mul(a: u64, b: u64) -> u64 { bits(f(a) * f(b)) }
+@inline(always) pub fn op_f32_mul(a: f32, b: f32) -> f32 { a * b }
 // bend F32.div 03fb3fe9
-@inline pub fn op_f32_div(a: u64, b: u64) -> u64 { bits(f(a) / f(b)) }
+@inline(always) pub fn op_f32_div(a: f32, b: f32) -> f32 { a / b }
 // bend F32.neg d602ef60
-@inline pub fn op_f32_neg(a: u64) -> u64 { a ^ 2147483648 }
+@inline(always) pub fn op_f32_neg(a: f32) -> f32 { std.f32.from_bits(a.to_bits() ^ 2147483648u32) }
 // bend F32.abs d602ef60
-@inline pub fn op_f32_abs(a: u64) -> u64 { a & 2147483647 }
+@inline(always) pub fn op_f32_abs(a: f32) -> f32 { std.f32.from_bits(a.to_bits() & 2147483647u32) }
 // bend F32.sqrt d602ef60
-@inline pub fn op_f32_sqrt(a: u64) -> u64 { bits(f(a).sqrt()) }
+@inline(always) pub fn op_f32_sqrt(a: f32) -> f32 { a.sqrt() }
 // bend F32.bits 0af80ccb
-@inline pub fn op_f32_bits(a: u64) -> u64 { a }
+@inline(always) pub fn op_f32_bits(a: f32) -> u32 { a.to_bits() }
 // bend F32.is_eq cc3bcf41
-@inline pub fn op_f32_is_eq(a: u64, b: u64) -> u64 { flag(f(a) == f(b)) }
+@inline(always) pub fn op_f32_is_eq(a: f32, b: f32) -> u64 { flag(a == b) }
 // bend F32.is_ne cc3bcf41
-@inline pub fn op_f32_is_ne(a: u64, b: u64) -> u64 { flag(f(a) != f(b)) }
+@inline(always) pub fn op_f32_is_ne(a: f32, b: f32) -> u64 { flag(a != b) }
 // bend F32.is_lt cc3bcf41
-@inline pub fn op_f32_is_lt(a: u64, b: u64) -> u64 { flag(f(a) < f(b)) }
+@inline(always) pub fn op_f32_is_lt(a: f32, b: f32) -> u64 { flag(a < b) }
 // bend F32.is_le cc3bcf41
-@inline pub fn op_f32_is_le(a: u64, b: u64) -> u64 { flag(f(a) <= f(b)) }
+@inline(always) pub fn op_f32_is_le(a: f32, b: f32) -> u64 { flag(a <= b) }
 // bend F32.is_gt cc3bcf41
-@inline pub fn op_f32_is_gt(a: u64, b: u64) -> u64 { flag(f(a) > f(b)) }
+@inline(always) pub fn op_f32_is_gt(a: f32, b: f32) -> u64 { flag(a > b) }
 // bend F32.is_ge cc3bcf41
-@inline pub fn op_f32_is_ge(a: u64, b: u64) -> u64 { flag(f(a) >= f(b)) }
+@inline(always) pub fn op_f32_is_ge(a: f32, b: f32) -> u64 { flag(a >= b) }
 // bend U32.to_f32 6f6c466e
-@inline pub fn op_u32_to_f32(a: u64) -> u64 { bits(a.to_f32()) }
+@inline(always) pub fn op_u32_to_f32(a: u32) -> f32 { a.to_f32() }
 // bend F32.from_nat 7acbe3f6
-@inline pub fn op_f32_from_nat(a: u64) -> u64 { bits(a.to_f32()) }
+@inline(always) pub fn op_f32_from_nat(a: u64) -> f32 { a.to_f32() }
 // bend F32.to_u32 0af80ccb
-@inline pub fn op_f32_to_u32(a: u64) -> u64 { if f(a) >= 0.0 && f(a) < 4294967296.0 { f(a).to_u64() } else { 0 } }
+@inline(always) pub fn op_f32_to_u32(a: f32) -> u32 { if a >= 0.0 && a < 4294967296.0 { a.to_u32() } else { 0 } }
 
 // Bend computes these in f64 with the C library and rounds once.
 
 // bend F32.exp d602ef60
-@inline pub fn op_f32_exp(a: u64) -> u64 needs { Sys } { bits(Sys.exp(d(a)).to_f32()) }
+@inline pub fn op_f32_exp(a: f32) -> f32 needs { Sys } { Sys.exp(a.to_f64()).to_f32() }
 // bend F32.log d602ef60
-@inline pub fn op_f32_log(a: u64) -> u64 needs { Sys } { bits(Sys.log(d(a)).to_f32()) }
+@inline pub fn op_f32_log(a: f32) -> f32 needs { Sys } { Sys.log(a.to_f64()).to_f32() }
 // bend F32.log2 d602ef60
-@inline pub fn op_f32_log2(a: u64) -> u64 needs { Sys } { bits(Sys.log2(d(a)).to_f32()) }
+@inline pub fn op_f32_log2(a: f32) -> f32 needs { Sys } { Sys.log2(a.to_f64()).to_f32() }
 // bend F32.log10 d602ef60
-@inline pub fn op_f32_log10(a: u64) -> u64 needs { Sys } { bits(Sys.log10(d(a)).to_f32()) }
+@inline pub fn op_f32_log10(a: f32) -> f32 needs { Sys } { Sys.log10(a.to_f64()).to_f32() }
 // bend F32.sin d602ef60
-@inline pub fn op_f32_sin(a: u64) -> u64 needs { Sys } { bits(Sys.sin(d(a)).to_f32()) }
+@inline pub fn op_f32_sin(a: f32) -> f32 needs { Sys } { Sys.sin(a.to_f64()).to_f32() }
 // bend F32.cos d602ef60
-@inline pub fn op_f32_cos(a: u64) -> u64 needs { Sys } { bits(Sys.cos(d(a)).to_f32()) }
+@inline pub fn op_f32_cos(a: f32) -> f32 needs { Sys } { Sys.cos(a.to_f64()).to_f32() }
 // bend F32.tan d602ef60
-@inline pub fn op_f32_tan(a: u64) -> u64 needs { Sys } { bits(Sys.tan(d(a)).to_f32()) }
+@inline pub fn op_f32_tan(a: f32) -> f32 needs { Sys } { Sys.tan(a.to_f64()).to_f32() }
 // bend F32.asin d602ef60
-@inline pub fn op_f32_asin(a: u64) -> u64 needs { Sys } { bits(Sys.asin(d(a)).to_f32()) }
+@inline pub fn op_f32_asin(a: f32) -> f32 needs { Sys } { Sys.asin(a.to_f64()).to_f32() }
 // bend F32.acos d602ef60
-@inline pub fn op_f32_acos(a: u64) -> u64 needs { Sys } { bits(Sys.acos(d(a)).to_f32()) }
+@inline pub fn op_f32_acos(a: f32) -> f32 needs { Sys } { Sys.acos(a.to_f64()).to_f32() }
 // bend F32.atan d602ef60
-@inline pub fn op_f32_atan(a: u64) -> u64 needs { Sys } { bits(Sys.atan(d(a)).to_f32()) }
+@inline pub fn op_f32_atan(a: f32) -> f32 needs { Sys } { Sys.atan(a.to_f64()).to_f32() }
 // bend F32.sinh d602ef60
-@inline pub fn op_f32_sinh(a: u64) -> u64 needs { Sys } { bits(Sys.sinh(d(a)).to_f32()) }
+@inline pub fn op_f32_sinh(a: f32) -> f32 needs { Sys } { Sys.sinh(a.to_f64()).to_f32() }
 // bend F32.cosh d602ef60
-@inline pub fn op_f32_cosh(a: u64) -> u64 needs { Sys } { bits(Sys.cosh(d(a)).to_f32()) }
+@inline pub fn op_f32_cosh(a: f32) -> f32 needs { Sys } { Sys.cosh(a.to_f64()).to_f32() }
 // bend F32.tanh d602ef60
-@inline pub fn op_f32_tanh(a: u64) -> u64 needs { Sys } { bits(Sys.tanh(d(a)).to_f32()) }
+@inline pub fn op_f32_tanh(a: f32) -> f32 needs { Sys } { Sys.tanh(a.to_f64()).to_f32() }
 // bend F32.floor d602ef60
-@inline pub fn op_f32_floor(a: u64) -> u64 needs { Sys } { bits(Sys.floor(d(a)).to_f32()) }
+@inline pub fn op_f32_floor(a: f32) -> f32 needs { Sys } { Sys.floor(a.to_f64()).to_f32() }
 // bend F32.ceil d602ef60
-@inline pub fn op_f32_ceil(a: u64) -> u64 needs { Sys } { bits(Sys.ceil(d(a)).to_f32()) }
+@inline pub fn op_f32_ceil(a: f32) -> f32 needs { Sys } { Sys.ceil(a.to_f64()).to_f32() }
 // bend F32.trunc d602ef60
-@inline pub fn op_f32_trunc(a: u64) -> u64 needs { Sys } { bits(Sys.trunc(d(a)).to_f32()) }
+@inline pub fn op_f32_trunc(a: f32) -> f32 needs { Sys } { Sys.trunc(a.to_f64()).to_f32() }
 // bend F32.pow 03fb3fe9
-@inline pub fn op_f32_pow(a: u64, b: u64) -> u64 needs { Sys } { bits(Sys.pow(d(a), d(b)).to_f32()) }
+@inline pub fn op_f32_pow(a: f32, b: f32) -> f32 needs { Sys } { Sys.pow(a.to_f64(), b.to_f64()).to_f32() }
 // bend F32.atan2 03fb3fe9
-@inline pub fn op_f32_atan2(a: u64, b: u64) -> u64 needs { Sys } { bits(Sys.atan2(d(a), d(b)).to_f32()) }
+@inline pub fn op_f32_atan2(a: f32, b: f32) -> f32 needs { Sys } { Sys.atan2(a.to_f64(), b.to_f64()).to_f32() }
 // bend F32.mod 03fb3fe9
-@inline pub fn op_f32_mod(a: u64, b: u64) -> u64 needs { Sys } { bits(Sys.fmod(d(a), d(b)).to_f32()) }
+@inline pub fn op_f32_mod(a: f32, b: f32) -> f32 needs { Sys } { Sys.fmod(a.to_f64(), b.to_f64()).to_f32() }
 
 // bend F32.show f73722ba
-pub fn op_f32_show(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { text(m, mut l, f32_text(f(a))) }
+pub fn op_f32_show(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { text(m, mut l, f32_text(f32_of(a))) }
 
 /// The fewest digits that read back as x: plain from 1e-6 up to 1e21, else scientific.
 pub fn f32_text(x: f32) -> str {
@@ -157,7 +152,7 @@ priv fn decimal(s: str) -> (str, i64) {
 pub fn op_f32_read(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys } {
     let bytes = take_text(m, mut l, s)
     match f32_parse(bytes.view_of()) {
-        .Some(x) => box(m, mut l, SOME, bits(x))
+        .Some(x) => box(m, mut l, SOME, f32_word(x))
         .None => NONE
     }
 }

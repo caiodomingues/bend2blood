@@ -9,6 +9,7 @@ export type Rhs =
   | { $: "op"; op: string; xs: Atom[] }
   | { $: "borrow"; op: string; xs: Atom[] }
   | { $: "text"; s: string }
+  /** packed: the one field fits in 32 bits and shares a word with the tag. */
   | { $: "node"; tag: number; xs: Atom[]; packed?: boolean }
   /** 2^depth cells. */
   | { $: "array"; xs: Atom[] }
@@ -20,12 +21,49 @@ export type Rhs =
 
 export type Call = Extract<Rhs, { $: "call" }>;
 
-/** What a type says of its values: a word, or a node of the only constructor there is. */
-export type Shape = "word" | Rec;
+/** Words that Blood can hold in a type of its own. */
+export type Kind = "u32" | "f32";
+/**
+ * What a type says of its values: a word, an array whose cells are words, or a
+ * node of the only constructor there is.
+ */
+export type Shape = "word" | Kind | "cells" | Rec;
 export type Rec = { tag: number; fields: (Shape | null)[] };
 
+/** Hands out locals, and keeps what their types say. All passes over a program share one. */
+export class Locals {
+  private readonly shapes = new Map<Local, Shape>();
+  private last = 0;
+
+  fresh(s: Shape | null = null): Local {
+    this.last += 1;
+    if (s) this.shapes.set(this.last, s);
+    return this.last;
+  }
+  get(v: Local): Shape | null {
+    return this.shapes.get(v) ?? null;
+  }
+  /** Notes the type of a local that had none. */
+  learn(v: Local, s: Shape | null): void {
+    if (s && !this.shapes.has(v)) this.shapes.set(v, s);
+  }
+  /** Such a local never holds a node, so reference counting can ignore it. */
+  is_word(v: Local): boolean {
+    const s = this.get(v);
+    return typeof s === "string" && s !== "cells";
+  }
+  rec(v: Local): Rec | null {
+    const s = this.get(v);
+    return typeof s === "string" ? null : s;
+  }
+  kind(v: Local): Kind | null {
+    const s = this.get(v);
+    return s === "u32" || s === "f32" ? s : null;
+  }
+}
+
 export type Test =
-  /** `binds` holds the fields kept at run time; none means an immediate. */
+  /** `binds` holds the fields kept at run time; none means an immediate. packed: as in a node. */
   | { $: "ctor"; tag: number; binds: Local[]; packed?: boolean }
   | { $: "zero" }
   | { $: "succ"; pred: Local }
@@ -81,9 +119,7 @@ export type Program<P extends Phase> = {
   defs: Def<P>[];
   /** Defs that closures point to. Their last parameter is the argument, the others are captures. */
   codes: DefId[];
-  /** Locals that never hold a node, so reference counting can ignore them. */
-  words: ReadonlySet<Local>;
-  records: ReadonlyMap<Local, Rec>;
+  locals: Locals;
   effects: Effect[];
   entry:
     | { $: "io"; main: DefId; emit: DefId }

@@ -10,28 +10,31 @@ Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
 | Lower | `src/core.ts` | Turns checked terms into a small first-order IR (`src/ir.ts`). Drops types, proofs and erased arguments. |
 | Optimize | `src/opt.ts` | Copies small defs into their callers, then drops matches on constructors built nearby and the constructors themselves. An array read then needs no pair. |
 | Flatten | `src/flat.ts` | Passes records between defs as separate fields, in parameters and in answers, guided by the types that lowering kept. A loop that carries a pair then allocates nothing. |
+| Join | `src/join.ts` | Moves work on words that both branches of a test do in front of the test. If the rest then differs only in a few words, the test picks those and one copy of the rest remains. |
 | Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
 | Lend | `src/lend.ts` | Finds parameters that a def only reads and that some caller still needs. The caller keeps its reference, so walking a shared tree counts nothing. |
 | Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
 | Reuse | `src/reuse.ts` | Builds new nodes in the memory of nodes that a match just took apart. Off in debug builds. |
-| Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. |
+| Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. `src/calls.ts` reads the call graph for it: which defs to copy into their callers, and which must check how deep they run. |
 
 The IR has two phases, `"raw"` and `"owned"`. Only `own` makes the second and only the second can be printed, so code without ownership decisions cannot reach the output.
 
 ## Values
 
-Every value is one `u64` that describes itself. Below 2^62 it is an immediate: a number, a character, or a constructor without fields. Otherwise it is the index of a heap node.
+Every value is one `u64` that describes itself. Below 2^62 it is an immediate: a number, a character, or a constructor without fields. Otherwise it is the tag and the index of a heap node, so a match reads no memory to find the constructor.
+
+Inside a function, a local whose Bend type is `U32` or `F32` is a Blood `u32` or `f32`. Parameters are too. Answers and fields are words.
 
 This makes dependent types and polymorphism a non-issue, since nothing at run time depends on a type. The price is that the generated Blood is not a readable, typed API.
 
-- **Constructor:** a node with a tag and its live fields.
+- **Constructor:** a node with a tag and its live fields. A constructor whose one live field fits in 32 bits is an immediate instead, with the tag above the field.
 - **Closure:** a node whose tag is a code number and whose fields are the captures. `apply` finds the function by that number, because Blood cannot store closures.
-- **Array:** a block of 2^d cells, written in place. Its word also holds d, so a read needs no header. When the type says that cells hold numbers, reads and writes skip the reference counts.
+- **Array:** a block of 2^d cells, written in place. Its word also holds d, so a read needs no header. When the type says that cells hold numbers, reads and writes skip the reference counts, and freeing the array does not look at its cells.
 - **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it, and `rt/loop.blood` holds the computations that wait for a timer or a channel.
 
 ## Memory
 
-`rt/heap.blood` is one heap of relaxed atomics, shared by all tasks, without `unsafe`. Each node counts its references. A match on the last reference frees the node at once.
+`rt/heap.blood` is one heap of relaxed atomics, shared by all tasks, without `unsafe`. Each node counts its references. A match on the last reference frees the node at once. In normal builds a freed block of up to 255 fields keeps its header, so using it again writes only the fields.
 
 With `--debug`, freed memory is never reused, so any use after free stops the program, and a program that leaves nodes behind exits with status 70. The conformance tests run in this mode by default. `--release` tests normal builds, the only ones that reuse memory.
 
@@ -41,9 +44,9 @@ Each thread keeps its own free lists and its own stock of freed nodes. It gives 
 
 A parallel let with at least two calls becomes a fork. `rt/fork.blood` offers one side as a job, runs the other, then takes the job back or waits for the thread that took it. A waiting thread runs other jobs meanwhile.
 
-A thread offers at most 8 calls at once. Those are its outermost forks, so the stolen work is large and the many small forks below cost almost nothing.
+A thread offers at most 8 calls at once. Those are its outermost forks, so the stolen work is large and the many small forks below cost little. Defs that lead to a fork also exist in a second copy without forks, which runs once a thread has no offers left.
 
-Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads created through FFI share the heap. A call that gets too deep on a worker goes to the main thread, which has the large stack. Programs that recurse deeply on every side of a fork therefore gain little from more threads.
+Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads created through FFI share the heap. A parameter counts how many calls may still nest. A call that gets too deep on a worker goes to the main thread, which has the large stack. Programs that recurse deeply on every side of a fork therefore gain little from more threads.
 
 ## Deep recursion
 
@@ -63,7 +66,7 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 
 ## Tests
 
-`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
+`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks and what the optimizing steps do, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
 
 ## Limits
 

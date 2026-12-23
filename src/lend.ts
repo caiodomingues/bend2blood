@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, free, rhs_atoms } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Locals, type Program, free, rhs_atoms } from "./ir.ts";
 import { cyclic_groups, walk } from "./opt.ts";
 
 type Raw = Body<"raw">;
@@ -32,7 +32,7 @@ export function lend(p: Program<"raw">): Program<"raw"> {
   const uses = new Map<string, Use>();
   for (const d of p.defs) {
     if (fixed.has(d.id)) continue;
-    d.params.forEach((v, i) => !p.words.has(v) && uses.set(key(d.id, i), param_use(d, v, i, p.words)));
+    d.params.forEach((v, i) => !p.locals.is_word(v) && uses.set(key(d.id, i), param_use(d, v, i, p.locals)));
   }
   const shrink = (set: Map<string, Use>, bad: (k: string, u: Use) => boolean): boolean => {
     let any = false;
@@ -73,7 +73,7 @@ export function lend(p: Program<"raw">): Program<"raw"> {
     changed = false;
     for (const d of p.defs) {
       const has = lent_locals(d, (i) => wanted.has(key(d.id, i)));
-      const owns = (a: Atom) => a.$ === "var" && !has.has(a.v) && !p.words.has(a.v);
+      const owns = (a: Atom) => a.$ === "var" && !has.has(a.v) && !p.locals.is_word(a.v);
       walk(d.body, (b) => {
         if (b.$ === "again") b.xs.forEach((a, i) => owns(a) && wanted.delete(key(d.id, i)) && (changed = true));
         if (b.$ !== "ret" || b.e.$ !== "call" || group.get(b.e.f) !== group.get(d.id)) return;
@@ -100,9 +100,9 @@ function lent_locals(d: Def<"raw">, is_lent: (i: number) => boolean): Set<Local>
   return out;
 }
 
-function param_use(d: Def<"raw">, v: Local, at: number, words: ReadonlySet<Local>): Use {
+function param_use(d: Def<"raw">, v: Local, at: number, locals: Locals): Use {
   const from = lent_locals(d, (i) => i === at);
-  const ours = (a: Atom) => a.$ === "var" && from.has(a.v) && !words.has(a.v);
+  const ours = (a: Atom) => a.$ === "var" && from.has(a.v) && !locals.is_word(a.v);
   const use: Use = { owned: false, passed: [] };
   walk(d.body, (b) => {
     const calls = calls_of(b);

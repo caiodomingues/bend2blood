@@ -1,4 +1,4 @@
-import { type Body, type Local, type Program, type Rhs, test_binds } from "./ir.ts";
+import { type Body, type Local, type Program, type Rhs } from "./ir.ts";
 
 type Owned = Body<"owned">;
 /** Emptied nodes that no new node has taken yet, by number of fields. */
@@ -9,15 +9,6 @@ type Spares = ReadonlyMap<number, readonly Local[]>;
  * took apart. A program that rebuilds a tree then leaves it where it is.
  */
 export function reuse(p: Program<"owned">): Program<"owned"> {
-  let next = 0;
-  const words = new Set(p.words);
-  const seen = (v: Local) => { next = Math.max(next, v + 1); };
-  words.forEach(seen);
-  p.defs.forEach((d) => {
-    d.params.forEach(seen);
-    each_local(d.body, seen);
-  });
-
   const take = (e: Rhs, spares: Spares): [Local | null, Spares] => {
     const n = built(e);
     const have = n === null ? undefined : spares.get(n);
@@ -45,8 +36,7 @@ export function reuse(p: Program<"owned">): Program<"owned"> {
         const have = spares.get(n) ?? [];
         const no = b.no && go(b.no, spares);
         if (n === 0 || b.how !== "take" || most(b.yes, n) <= have.length) return { ...b, yes: go(b.yes, spares), no };
-        const spare = next++;
-        words.add(spare);
+        const spare = p.locals.fresh("word");
         return { ...b, spare, yes: go(b.yes, new Map(spares).set(n, [...have, spare])), no };
       }
       default: return { ...b, k: go(b.k, spares) };
@@ -54,7 +44,7 @@ export function reuse(p: Program<"owned">): Program<"owned"> {
   };
 
   const defs = p.defs.map((d) => ({ ...d, body: go(d.body, new Map()) }));
-  return { ...p, defs, words };
+  return { ...p, defs };
 }
 
 /** The number of fields of the node that e builds. */
@@ -74,15 +64,4 @@ function most(b: Owned, n: number): number {
   const rest = "k" in b ? most(b.k, n) : b.$ === "if" ? Math.max(most(b.yes, n), b.no ? most(b.no, n) : 0) : 0;
   memo.set(n, here + rest);
   return here + rest;
-}
-
-function each_local(b: Owned, f: (v: Local) => void): void {
-  if (b.$ === "let") f(b.v);
-  if (b.$ === "lets" || b.$ === "fork") b.vs.forEach(f);
-  if (b.$ === "if") {
-    test_binds(b.t).forEach(f);
-    each_local(b.yes, f);
-    if (b.no) each_local(b.no, f);
-  }
-  if ("k" in b) each_local(b.k, f);
 }

@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
-import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, Locals, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
 import type { Runtime } from "./rt.ts";
 
 // The only module that sees Bend's own types.
@@ -23,9 +23,7 @@ const ZERO: Atom = { $: "word", n: 0n };
 const NEWTYPES = new Set(["U32", "F32", "Chr"]);
 /** Array functions with a version for cells that never hold a node. */
 const WORD_CELLS = new Set(["array_get", "array_get_unchecked", "array_set", "array_swap"]);
-/** Types whose values fit in 32 bits. */
-const HALF_WORDS = new Set(["U32", "F32", "Char"]);
-const WORD_TYPES = new Set(["U32", "F32", "Nat", "Char", "Word.Nil", "Word.Con"]);
+const WORD_TYPES = new Set(["Nat", "Word.Nil", "Word.Con"]);
 
 export async function load(file: string): Promise<Bend.Book> {
   const book = Bend.book_nil();
@@ -56,12 +54,10 @@ export function def_hash(book: Bend.Book, name: string): string {
 export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   const defs: Def<"raw">[] = [];
   const codes: DefId[] = [];
-  const words = new Set<Local>();
-  const records = new Map<Local, Rec>();
+  const locals = new Locals();
   const effects = new Map<string, Effect>();
   const queue: (() => void)[] = [];
   const queued = new Set<DefId>();
-  let count = 0;
   let opened = SHOW_VARS;
 
   const memo = <T>(f: (k: string) => T) => {
@@ -72,12 +68,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     };
   };
 
-  const local = (s: Shape | null = null): Local => {
-    count += 1;
-    if (s === "word") words.add(count);
-    else if (s) records.set(count, s);
-    return count;
-  };
+  const local = (s: Shape | null = null) => locals.fresh(s);
   const ref = (v: Local): Atom => ({ $: "var", v });
   const word = (n: number | bigint): Atom => ({ $: "word", n: BigInt(n) });
   const wrap = (pending: Pending, k: Raw): Raw => pending.reduceRight<Raw>((b, p) => "e" in p ? { $: "let", ...p, k: b } : { $: "fork", ...p, k: b }, k);
@@ -120,14 +111,18 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     const live = ctor(k).fields.filter(is_live);
     if (live.length !== 1) return false;
     const t = Bend.term_wnf(book, live[0][2]);
-    return t.$ === "ADT" && (HALF_WORDS.has(t.k) || enum_type(t.k));
+    const s = shape(t);
+    return s === "u32" || s === "f32" || (t.$ === "ADT" && enum_type(t.k));
   });
 
   /** `deep` bounds how far fields are looked into. */
   function shape(T: Term, deep = 3): Shape | null {
     const t = Bend.term_wnf(book, T);
     if (t.$ !== "ADT") return null;
+    if (t.k === "F32") return "f32";
+    if (t.k === "U32" || t.k === "Char") return "u32";
     if (WORD_TYPES.has(t.k) || enum_type(t.k)) return "word";
+    if (t.k === "Array") return word_cells(t.x[0]) ? "cells" : null;
     const adt = book.tlds[t.k];
     if (deep === 0 || adt?.$ !== "ADT" || adt.c.length !== 1) return null;
     const fields: (Shape | null)[] = [];
@@ -138,6 +133,11 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       tel = d.B(Bend.Var(d.k, opened));
     }
     return { tag: 0, fields };
+  }
+
+  function word_cells(T: Term): boolean {
+    const s = shape(T, 0);
+    return typeof s === "string" && s !== "cells";
   }
 
   /** The type of k applied to args. */
@@ -198,7 +198,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       const params = args.flatMap((a) => a.$ === "var" ? [a.v] : []);
       const { doms: all, ret } = Bend.tele_unbind(book, d.T);
       const record = all.length === d.n ? shape(ret) : null;
-      return { params, body: body(new Map(), Bend.term_higher(d.e), args, k), record: record === "word" ? null : record };
+      return { params, body: body(new Map(), Bend.term_higher(d.e), args, k), record: typeof record === "string" ? null : record };
     });
   }
 
@@ -214,7 +214,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   /** type: the first argument, which for an array function is the type of its cells. */
   function call(k: string, live: Atom[], type: Term | null = null): Rhs {
     let op = rt.op(k, () => def_hash(book, k));
-    if (op && type && WORD_CELLS.has(op) && shape(type) === "word") op += "_word";
+    if (op && type && WORD_CELLS.has(op) && word_cells(type)) op += "_word";
     return op ? { $: "op", op, xs: live } : { $: "call", f: def(k), xs: live };
   }
 
@@ -537,7 +537,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   const start = entry();
   for (let job = queue.shift(); job; job = queue.shift()) job();
   return {
-    defs, codes, words, records, effects: [...effects.values()], entry: start,
+    defs, codes, locals, effects: [...effects.values()], entry: start,
   };
 }
 

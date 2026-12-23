@@ -1,5 +1,5 @@
 import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rec, type Rhs, type Shape, rhs_atoms } from "./ir.ts";
-import { READS, binders, optimize, walk } from "./opt.ts";
+import { READS, optimize, walk } from "./opt.ts";
 
 /** Each round opens one more level of records in records. */
 const ROUNDS = 4;
@@ -65,7 +65,7 @@ function plan_params(p: Program<"raw">, fixed: ReadonlySet<DefId>): Plan["params
     if (fixed.has(d.id)) continue;
     let count = d.params.length;
     d.params.forEach((v, i) => {
-      const rec = p.records.get(v);
+      const rec = p.locals.rec(v);
       if (!rec) return;
       const x = param_use(d, v, i);
       count += rec.fields.length - 1;
@@ -153,19 +153,7 @@ const built = (e: Rhs, nodes: Nodes) =>
   e.$ === "node" || (e.$ === "op" && READS.has(e.op)) || (e.$ === "atom" && e.a.$ === "var" && nodes.has(e.a.v));
 
 function apply_plan(p: Program<"raw">, plan: Plan): Program<"raw"> {
-  const words = new Set(p.words);
-  const records = new Map(p.records);
-  let next = 0;
-  const seen = (v: Local) => { next = Math.max(next, v + 1); };
-  words.forEach(seen);
-  records.forEach((_, v) => seen(v));
-  p.defs.forEach((d) => [...d.params, ...binders(d.body)].forEach(seen));
-
-  const local = (s: Shape | null): Local => {
-    if (s === "word") words.add(next);
-    else if (s) records.set(next, s);
-    return next++;
-  };
+  const local = (s: Shape | null): Local => p.locals.fresh(s);
   const vars = (vs: Local[]): Atom[] => vs.map((v) => ({ $: "var", v }));
 
   /** Takes a record apart for k. The optimizer removes the match if it can see the record being built. */
@@ -245,5 +233,5 @@ function apply_plan(p: Program<"raw">, plan: Plan): Program<"raw"> {
   }
 
   const defs = p.defs.map(rewrite);
-  return { ...p, defs, words, records };
+  return { ...p, defs };
 }

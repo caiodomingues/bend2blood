@@ -13,8 +13,8 @@ export function split(p: Program<"raw">): Program<"raw"> {
   const plain = (b: Extract<Body<"raw">, { $: "let" }>): boolean => {
     if (b.e.$ === "node" || b.e.$ === "array" || b.e.$ === "clo" || b.e.$ === "text") return false;
     const later = free(b.k);
-    const nodes = rhs_atoms(b.e).flatMap((a) => a.$ === "var" && !p.words.has(a.v) ? [a.v] : []);
-    return (p.words.has(b.v) || later.has(b.v)) && new Set(nodes).size === nodes.length
+    const nodes = rhs_atoms(b.e).flatMap((a) => a.$ === "var" && !p.locals.is_word(a.v) ? [a.v] : []);
+    return (p.locals.is_word(b.v) || later.has(b.v)) && new Set(nodes).size === nodes.length
       && nodes.every((v, i) => later.has(v) === (b.e.$ === "borrow" && i === 0));
   };
 

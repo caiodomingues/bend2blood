@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, type Shape, free, rhs_atoms, test_binds } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, free, rhs_atoms, test_binds } from "./ir.ts";
 
 /** Largest def copied into every caller, in IR nodes. One with a single call is always copied. */
 const SMALL = 16;
@@ -24,30 +24,14 @@ type Known = Extract<Rhs, { $: "node" | "clo" }> | { $: "word"; n: bigint };
  * are applied where they are made.
  */
 export function optimize(p: Program<"raw">): Program<"raw"> {
-  const words = new Set(p.words);
-  const records = new Map(p.records);
+  const { locals } = p;
   const source = new Map(p.defs.map((d) => [d.id, d]));
   const done = new Map<DefId, Def<"raw">>();
   const loops = cyclic(p);
   const calls = new Map<DefId, number>();
   for (const d of p.defs) each_call(d.body, (f) => calls.set(f, (calls.get(f) ?? 0) + 1));
-  // words may name locals that no def has
-  let next = 0;
-  const seen = (v: Local) => { next = Math.max(next, v + 1); };
-  words.forEach(seen);
-  records.forEach((_, v) => seen(v));
-  p.defs.forEach((d) => [...d.params, ...binders(d.body)].forEach(seen));
 
-  const fresh = (v: Local): Local => {
-    if (words.has(v)) words.add(next);
-    const r = records.get(v);
-    if (r) records.set(next, r);
-    return next++;
-  };
-  const learn = (v: Local, s: Shape | null | undefined) => {
-    if (s === "word") words.add(v);
-    else if (s) records.set(v, s);
-  };
+  const fresh = (v: Local): Local => locals.fresh(locals.get(v));
 
   function optimized(id: DefId): Def<"raw"> {
     const hit = done.get(id);
@@ -122,9 +106,9 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
             return w;
           };
           if (t.$ === "ctor") {
-            const fields = b.no ? null : records.get(s.v)?.fields;
+            const fields = b.no ? null : locals.rec(s.v)?.fields;
             t.binds = t.binds.map(named);
-            t.binds.forEach((v, i) => learn(v, fields?.[i]));
+            t.binds.forEach((v, i) => locals.learn(v, fields?.[i] ?? null));
           }
           else if (t.$ === "succ") t.pred = named(t.pred);
           else if (t.$ === "bits") [t.low, t.rest] = [named(t.low), named(t.rest)];
@@ -143,8 +127,7 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
       }
       const read_op = e.$ === "op" ? READS.get(e.op) : undefined;
       if (e.$ === "op" && read_op) {
-        const w = next++;
-        learn(w, records.get(v)?.fields[1]);
+        const w = locals.fresh(locals.rec(v)?.fields[1]);
         const read: Rhs = { $: "borrow", op: read_op, xs: e.xs };
         return { $: "let", v: w, e: read, k: bind(v, { $: "node", tag: TUPLE, xs: [e.xs[0], { $: "var", v: w }] }, env, facts, k) };
       }
@@ -170,7 +153,7 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
   }
 
   p.defs.forEach((d) => optimized(d.id));
-  return reachable({ ...p, words, records, defs: p.defs.map((d) => done.get(d.id)!) });
+  return reachable({ ...p, defs: p.defs.map((d) => done.get(d.id)!) });
 }
 
 /** The fields if the test holds, null if it fails, undefined if only running can tell. */
@@ -203,7 +186,7 @@ function place(v: Local, e: Rhs, k: Body<"raw">): Body<"raw"> {
   return { $: "let", v, e, k };
 }
 
-/** Drops constructors and closures that nothing uses. */
+/** Drops constructors, closures and numbers from arrays that nothing uses. */
 function prune(b: Body<"raw">): Body<"raw"> {
   const used = new Set<Local>();
   const use = (xs: Atom[]) => xs.forEach((a) => a.$ === "var" && used.add(a.v));
@@ -212,7 +195,7 @@ function prune(b: Body<"raw">): Body<"raw"> {
       case "let": {
         const k = go(b.k);
         const builds = b.e.$ === "node" || b.e.$ === "clo";
-        if (builds && !used.has(b.v)) return k;
+        if ((builds || (b.e.$ === "borrow" && b.e.op === "array_read_word")) && !used.has(b.v)) return k;
         use(rhs_atoms(b.e));
         return builds ? place(b.v, b.e, k) : { ...b, k };
       }

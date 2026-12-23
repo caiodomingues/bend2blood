@@ -302,6 +302,24 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
 /// Drops one reference, and everything only it kept alive.
 @inline(always) pub fn sink(m: Mem, mut l: Lane, w: u64) { if w >= NODE { sink_node(m, mut l, w) } }
 
+/// `sink` for an array whose type says that no cell is a node.
+@inline(always) pub fn sink_cells(m: Mem, mut l: Lane, w: u64) { if w >= NODE { sink_block(m, mut l, w) } }
+
+@inline(never) priv fn sink_block(m: Mem, mut l: Lane, w: u64) {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    let h: u64 = head(ws, at(w))
+    if end_reference(ws, at(w), h) { release(m, ws, mut l, at(w), h) }
+}
+
+/// True for the last one. Its header then counts no references.
+@inline(always) priv fn end_reference(w: [std.sync.Atomic<u64>], i: u64, h: u64) -> bool {
+    if (h & MAX_REFS) == 0 { return true }
+    if (w[i].fetch_sub(1, .AcqRel) & MAX_REFS) != 0 { return false }
+    // others ended theirs since h was read, and the count went below 0
+    write(w, i, h & (NODE - 1 - MAX_REFS))
+    true
+}
+
 /// Iterative, since a list may be deeper than the native stack.
 @inline(never) priv fn sink_node(m: Mem, mut l: Lane, w: u64) {
     l.work.push(w)
@@ -310,14 +328,11 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
         l.work.truncate(l.work.len() - 1)
         let ws: [std.sync.Atomic<u64>] = m.w.view_of()
         let h: u64 = head(ws, i)
-        let last: bool = (h & MAX_REFS) == 0 || (ws[i].fetch_sub(1, .AcqRel) & MAX_REFS) == 0
-        if last {
+        if end_reference(ws, i, h) {
             for f in 0..width(h) {
                 let v: u64 = read(ws, i + 1 + f)
                 if v >= NODE { l.work.push(v) }
             }
-            // the subtraction may have gone below 0
-            write(ws, i, h & (NODE - 1 - MAX_REFS))
             release(m, ws, mut l, i, h)
         }
     }

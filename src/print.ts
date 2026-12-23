@@ -1,6 +1,6 @@
 import { call_graph, exits, repeats } from "./calls.ts";
 import type { Atom, Body, Call, Def, DefId, Local, Program, Rhs } from "./ir.ts";
-import type { Runtime } from "./rt.ts";
+import type { Held, Runtime } from "./rt.ts";
 
 export type PrintOptions = {
   package: string;
@@ -31,8 +31,14 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   for (const d of p.defs) if (checks.has(d.id) && !code.has(d.id)) code.set(d.id, code.size);
   const codes = [...code.keys()];
   const lent = new Map(p.defs.map((d) => [d.id, d.lent]));
-  const atom = (a: Atom) => a.$ === "word" ? `${a.n}u64` : `v${a.v}`;
+  const params = new Map(p.defs.map((d) => [d.id, d.params]));
+  const kind = (v: Local): Held => p.locals.kind(v) ?? "u64";
+  const atom = (a: Atom, to: Held = "u64") => a.$ === "word" ? literal(a.n, to) : held(`v${a.v}`, kind(a.v), to);
+  const let_v = (v: Local, x: string, from: Held = "u64") => `let v${v}: ${kind(v)} = ${held(x, from, kind(v))}`;
+  const binding = (d: Def<"owned">) => d.params.map((v) => `v${v}: ${kind(v)} = p${v}`).join(", ");
 
+  /** The parameters of the def being printed. */
+  let self: Local[] = [];
   /** Whether the function being printed reads the heap through w. */
   let views = false;
   /**
@@ -48,15 +54,16 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   /** Statements, then the expression that holds the value. */
   function rhs(e: Rhs, name: string, into: Local | null = null): [string[], string] {
     const args = (xs: Atom[]) => xs.map((a) => ", " + atom(a)).join("");
+    const params_of = (f: DefId, xs: Atom[]) => xs.map((a, i) => ", " + atom(a, kind(params.get(f)![i]))).join("");
     const node = (tag: number, xs: Atom[]): [string[], string] => [[
       `let ${name}: u64 = rt.${into === null ? `new(m, ${words()}, mut l` : `renew(${words()}, v${into}`}, ${tag}, ${xs.length})`,
       ...xs.map((a, i) => `rt.set(w, ${name}, ${i}, ${atom(a)})`).reverse(),
     ], name];
     switch (e.$) {
-      case "atom": return [[], atom(e.a)];
-      case "many": return [[], tuple(e.xs.map(atom))];
+      case "atom": return [[], atom(e.a, answers(e))];
+      case "many": return [[], tuple(e.xs.map((a) => atom(a)))];
       case "borrow":
-      case "op": return [[], `rt.${e.op}(${[...(rt.uses_words(e.op) ? [words()] : rt.uses_heap(e.op) ? ["m, mut l"] : []), ...e.xs.map(atom)].join(", ")})`];
+      case "op": return [[], `rt.${e.op}(${[...(rt.uses_words(e.op) ? [words()] : rt.uses_heap(e.op) ? ["m, mut l"] : []), ...e.xs.map((a, i) => atom(a, rt.types(e.op).args[i]))].join(", ")})`];
       case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
       case "node": return e.packed ? [[], `rt.pack(${e.tag}, ${atom(e.xs[0])})`] : node(e.tag, e.xs);
       case "array": return [[
@@ -67,10 +74,14 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const id = code.get(e.code)!;
         return e.xs.length === 0 ? [[], `${id}u64`] : node(id, e.xs);
       }
-      case "call": return [[], called(e.f, args(e.xs), "rt.deeper(d)")];
+      case "call": return [[], called(e.f, params_of(e.f, e.xs), "rt.deeper(d)")];
       case "apply": return [[], `apply(m, mut l${forks ? ", rt.deeper(d)" : ""}${args(e.xs)})`];
     }
   }
+
+  /** The type of the expression that rhs makes. */
+  const answers = (e: Rhs): Held =>
+    e.$ === "op" || e.$ === "borrow" ? rt.types(e.op).ret : e.$ === "atom" && e.a.$ === "var" ? kind(e.a.v) : "u64";
 
   /** levels: how many calls may still nest. */
   const called = (f: DefId, args: string, levels: string) =>
@@ -91,12 +102,13 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         case "let": {
           const [pre, x] = rhs(b.e, `v${b.v}`, b.into);
           out.push(...pre);
-          if (pre.length === 0) out.push(`let v${b.v}: u64 = ${x}`);
+          if (pre.length === 0) out.push(let_v(b.v, x, answers(b.e)));
           b = b.k;
           continue;
         }
         case "lets":
-          out.push(`let ${tuple(b.vs.map((v) => `v${v}`))}${b.vs.length === 1 ? ": u64" : ""} = ${rhs(b.e, "")[1]}`);
+          out.push(`let ${tuple(b.vs.map((v) => `x${v}`))}${b.vs.length === 1 ? ": u64" : ""} = ${rhs(b.e, "")[1]}`);
+          out.push(...b.vs.map((v) => let_v(v, `x${v}`)));
           b = b.k;
           continue;
         case "fork":
@@ -108,7 +120,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           b = b.k;
           continue;
         case "sink":
-          out.push(`rt.sink(m, mut l, v${b.v})`);
+          out.push(`rt.${p.locals.get(b.v) === "cells" ? "sink_cells" : "sink"}(m, mut l, v${b.v})`);
           b = b.k;
           continue;
         case "drop":
@@ -117,11 +129,11 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           continue;
         case "ret": {
           const [pre, x] = rhs(b.e, "result", b.into);
-          out.push(...pre, `return ${x}`);
+          out.push(...pre, `return ${held(x, answers(b.e), "u64")}`);
           return;
         }
         case "again":
-          out.push(`continue(${b.xs.map(atom).join(", ")})`);
+          out.push(`continue(${b.xs.map((a, i) => atom(a, kind(self[i]))).join(", ")})`);
           return;
         case "absurd":
           out.push("return rt.absurd()");
@@ -185,8 +197,11 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const kept = how === "keep" ? [`rt.keep(m, v${s}, 1)`] : [];
     switch (t.$) {
       case "zero": return [];
-      case "succ": return [`let v${t.pred}: u64 = v${s} - 1`];
-      case "bits": return [`let v${t.low}: u64 = v${s} & 1`, `let v${t.rest}: u64 = v${s} >> 1u64`];
+      case "succ": return [`let v${t.pred}: u64 = v${s}.wrapping_sub(1)`];
+      case "bits": {
+        const w = atom({ $: "var", v: s });
+        return [`let v${t.low}: u64 = ${w} & 1`, `let v${t.rest}: u64 = ${w} >> 1u64`];
+      }
       case "leaf":
         return [...kept, `let v${t.value}: u64 = rt.field(m, v${s}, 0)`, `rt.consume(m, mut l, v${s})`];
       case "halves":
@@ -196,11 +211,11 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           ...(how === "keep" ? [] : [`rt.sink(m, mut l, v${s})`]),
         ];
       case "ctor": {
-        if (t.packed) return [`let v${t.binds[0]}: u64 = rt.unpacked(v${s})`];
+        if (t.packed) return [let_v(t.binds[0], `rt.unpacked(v${s})`)];
         const n = t.binds.length;
         return n === 0 ? [] : [
           ...kept,
-          ...t.binds.map((v, i) => `let v${v}: u64 = rt.get(${words()}, v${s}, ${i})`).reverse(),
+          ...t.binds.map((v, i) => let_v(v, `rt.get(${words()}, v${s}, ${i})`)).reverse(),
           ...(how === "read" ? [] : [spare === null ? `rt.unpack(m, w, mut l, v${s}, ${n})` : `let v${spare}: u64 = rt.clear(m, w, mut l, v${s}, ${n})`]),
         ];
       }
@@ -224,7 +239,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     // loaded once, since LLVM would load it again after every write in a loop
     const view = views ? [`let w: [std.sync.Atomic<u64>] = rt.words(m)`] : [];
     return [
-      `${attr}fn ${name}(m: rt.Mem, mut l: rt.Lane${depths.has(d.id) ? ", d: u64" : ""}${d.params.map((v) => `, ${p}${v}: u64`).join("")}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
+      `${attr}fn ${name}(m: rt.Mem, mut l: rt.Lane${depths.has(d.id) ? ", d: u64" : ""}${d.params.map((v) => `, ${p}${v}: ${kind(v)}`).join("")}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
       ...first, ...view, ...inner, "}",
     ].join("\n");
   }
@@ -264,8 +279,9 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const deep = checks.has(d.id) ? [`if rt.too_deep(d) { return ${fns.get(d.id)}_deep(m, mut l, d${d.params.map((v) => `, ${p}${v}`).join("")}) }`] : [];
     return func(attr, name, d, p, deep, () => {
       const lines: string[] = [];
+      self = d.params;
       block(b, lines);
-      return loops ? [`loop (${d.params.map((v) => `v${v}: u64 = p${v}`).join(", ")}) {`, ...lines, "}"] : lines;
+      return loops ? [`loop (${binding(d)}) {`, ...lines, "}"] : lines;
     });
   }
 
@@ -283,7 +299,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const d = p.defs.find((d) => d.id === id)!;
         const caps = d.params.length - 1;
         const cs = [...Array(caps).keys()];
-        const call = called(id, `${cs.map((c) => `, c${c}`).join("")}, x`, "d");
+        const call = called(id, d.params.map((v, i) => ", " + held(i === caps ? "x" : `c${i}`, "u64", kind(v))).join(""), "d");
         return caps === 0 && d.many === null && d.lent.size === 0 ? `${at + i} => ${call}` : [
           `${at + i} => {`,
           ...cs.map((c) => `let c${c}: u64 = rt.field(m, f, ${c})`),
@@ -310,7 +326,7 @@ _ => rt.absurd()
     const main = called(e.main, "", levels);
     const at = forks ? `, ${levels}` : "";
     if (e.$ === "value") {
-      return `let r: u64 = ${main}\nlet _ = ${called(e.show, ", r", levels)}\nreturn 0`;
+      return `let r: u64 = ${main}\nlet _ = ${called(e.show, `, ${held("r", "u64", kind(params.get(e.show)![0]))}`, levels)}\nreturn 0`;
     }
     const effects = p.effects.map((x) => {
       const fn = rt.effect_fn(x.name);
@@ -415,6 +431,15 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
   for (const [f, s] of rt.files) files.set(`rt/${f}`, opts.debug ? s : unchecked(s));
   return files;
 }
+
+/** x, which is of type `from`, as one of type `to`. */
+function held(x: string, from: Held, to: Held): string {
+  if (from === to) return x;
+  const word = from === "u64" ? x : `rt.${from}_word(${x})`;
+  return to === "u64" ? word : `rt.${to}_of(${word})`;
+}
+
+const literal = (n: bigint, to: Held) => to === "f32" ? `rt.f32_of(${n}u64)` : `${n}${to}`;
 
 const tuple = (xs: string[]) => xs.length === 1 ? xs[0] : `(${xs.join(", ")})`;
 const names = (n: number) => [...Array(n).keys()].map((i) => `r${i}`);

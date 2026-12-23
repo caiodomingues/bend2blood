@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Kind } from "./ir.ts";
 
 export const RT_DIR = path.join(import.meta.dir, "..", "rt");
 
@@ -8,6 +9,9 @@ export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline(?:\(always\))? )?pub f
 
 /** `// bend ctor <name>` above a constant makes it the tag of that constructor. */
 const CTOR = /^\/\/ bend ctor (\S+)\npub const \w+: u64 = (\d+)/gm;
+
+/** How a function of generated code or of the runtime holds a word. */
+export type Held = "u64" | Kind;
 
 export type Runtime = {
   /** Throws if the Bend body changed since the native version was written. */
@@ -21,6 +25,8 @@ export type Runtime = {
   uses_heap(fn: string): boolean;
   /** True when the function takes the words of the heap before its arguments. */
   uses_words(fn: string): boolean;
+  /** The types of its arguments after the heap and the lane, and of its answer. */
+  types(fn: string): { args: Held[]; ret: Held };
   /** True when the function also takes the event loop, and the continuation last. */
   uses_loop(fn: string): boolean;
   fails(fn: string): boolean;
@@ -41,12 +47,16 @@ export function runtime_read(): Runtime {
   const ctors = new Map<string, number>();
   const heap = new Map<string, string>();
   const words = new Set<string>();
+  const types = new Map<string, { args: Held[]; ret: Held }>();
   const symbols: string[] = [];
   for (const text of files.values()) {
     for (const [, def, hash, fn] of text.matchAll(NATIVE)) natives.set(def, { fn, hash });
     for (const [, name, tag] of text.matchAll(CTOR)) ctors.set(name, Number(tag));
     for (const [head, fn] of text.matchAll(/pub fn (\w+)\(_?m: Mem, mut _?l: Lane.*/g)) heap.set(fn, head);
     for (const [, fn] of text.matchAll(/pub fn (\w+)\(w: \[std\.sync\.Atomic<u64>\]/g)) words.add(fn);
+    for (const [, fn, args, ret] of text.matchAll(/pub fn (\w+)\(([^)]*)\) -> (u64|u32|f32)\b/g)) {
+      types.set(fn, { args: [...args.matchAll(/: (u64|u32|f32)\b/g)].map((x) => x[1] as Held), ret: ret as Held });
+    }
     for (const [, c] of text.matchAll(/^ +fn .* = "(\w+)";$/gm)) symbols.push(c);
   }
   const effect_fn = (def: string) => "eff_" + def.replaceAll(".", "_").toLowerCase();
@@ -64,6 +74,11 @@ export function runtime_read(): Runtime {
     ctors,
     uses_heap: (fn) => heap.has(fn),
     uses_words: (fn) => words.has(fn),
+    types(fn) {
+      const t = types.get(fn);
+      if (!t) throw new Error(`rt.${fn} does not answer a word`);
+      return t;
+    },
     uses_loop: (fn) => heap.get(fn)!.includes("mut io: Loop"),
     fails: (fn) => heap.get(fn)!.includes(" fails "),
     symbols,

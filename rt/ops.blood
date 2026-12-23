@@ -3,6 +3,13 @@ namespace rt
 const MASK: u64 = 4294967295
 const NAT_END: u64 = 281474976710656
 
+// Conversions between a word and the types that hold it more tightly. With the
+// mask, LLVM sees that they cannot fail.
+@inline(always) pub fn u32_of(w: u64) -> u32 { (w & MASK).to_u32() }
+@inline(always) pub fn f32_of(w: u64) -> f32 { std.f32.from_bits(u32_of(w)) }
+@inline(always) pub fn u32_word(x: u32) -> u64 { x.to_u64() }
+@inline(always) pub fn f32_word(x: f32) -> u64 { x.to_bits().to_u64() }
+
 pub fn absurd() -> u64 {
     assert false
     0
@@ -28,53 +35,53 @@ pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a.wrapping_add(b)) }
 pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
 
 // bend U32.add a6649135
-@inline(always) pub fn op_u32_add(a: u64, b: u64) -> u64 { a.wrapping_add(b) & MASK }
+@inline(always) pub fn op_u32_add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
 // bend U32.sub f71d0b4f
-@inline(always) pub fn op_u32_sub(a: u64, b: u64) -> u64 { a.wrapping_sub(b) & MASK }
+@inline(always) pub fn op_u32_sub(a: u32, b: u32) -> u32 { a.wrapping_sub(b) }
 // bend U32.mul dfaab654
-@inline(always) pub fn op_u32_mul(a: u64, b: u64) -> u64 { a.wrapping_mul(b) & MASK }
+@inline(always) pub fn op_u32_mul(a: u32, b: u32) -> u32 { a.wrapping_mul(b) }
 // bend U32.div 4235efa6
-@inline(always) pub fn op_u32_div(a: u64, b: u64) -> u64 { if b == 0 { 0 } else { a / b } }
+@inline(always) pub fn op_u32_div(a: u32, b: u32) -> u32 { if b == 0 { 0 } else { a / b } }
 // bend U32.mod 15543dec
-@inline(always) pub fn op_u32_mod(a: u64, b: u64) -> u64 { if b == 0 { a } else { a % b } }
+@inline(always) pub fn op_u32_mod(a: u32, b: u32) -> u32 { if b == 0 { a } else { a % b } }
 // bend U32.and 1ca9b035
-@inline(always) pub fn op_u32_and(a: u64, b: u64) -> u64 { a & b }
+@inline(always) pub fn op_u32_and(a: u32, b: u32) -> u32 { a & b }
 // bend U32.or 56451c0e
-@inline(always) pub fn op_u32_or(a: u64, b: u64) -> u64 { a | b }
+@inline(always) pub fn op_u32_or(a: u32, b: u32) -> u32 { a | b }
 // bend U32.xor d45c6ecf
-@inline(always) pub fn op_u32_xor(a: u64, b: u64) -> u64 { a ^ b }
+@inline(always) pub fn op_u32_xor(a: u32, b: u32) -> u32 { a ^ b }
 // bend U32.not db53030c
-@inline(always) pub fn op_u32_not(a: u64) -> u64 { a ^ MASK }
+@inline(always) pub fn op_u32_not(a: u32) -> u32 { a ^ 4294967295u32 }
 // bend U32.inc 069e19f2
-@inline(always) pub fn op_u32_inc(a: u64) -> u64 { a.wrapping_add(1) & MASK }
+@inline(always) pub fn op_u32_inc(a: u32) -> u32 { a.wrapping_add(1) }
 // bend U32.shl 79f94105
-@inline(always) pub fn op_u32_shl(a: u64) -> u64 { (a << 1u64) & MASK }
+@inline(always) pub fn op_u32_shl(a: u32) -> u32 { a << 1u32 }
 // bend U32.shr 75920ae5
-@inline(always) pub fn op_u32_shr(a: u64) -> u64 { a >> 1u64 }
+@inline(always) pub fn op_u32_shr(a: u32) -> u32 { a >> 1u32 }
 // bend U32.shln c8aaa58b
-@inline(always) pub fn op_u32_shln(a: u64, b: u64) -> u64 { if b >= 32 { 0 } else { (a << b) & MASK } }
+@inline(always) pub fn op_u32_shln(a: u32, b: u64) -> u32 { if b >= 32 { 0 } else { u32_of(a.to_u64() << b) } }
 // bend U32.shrn 53c38fd9
-@inline(always) pub fn op_u32_shrn(a: u64, b: u64) -> u64 { if b >= 32 { 0 } else { a >> b } }
+@inline(always) pub fn op_u32_shrn(a: u32, b: u64) -> u32 { if b >= 32 { 0 } else { u32_of(a.to_u64() >> b) } }
 // bend U32.is_zero f5bd6860
-@inline(always) pub fn op_u32_is_zero(a: u64) -> u64 { flag(a == 0) }
+@inline(always) pub fn op_u32_is_zero(a: u32) -> u64 { flag(a == 0) }
 // bend U32.is_eq 6bbaad5b
-@inline(always) pub fn op_u32_is_eq(a: u64, b: u64) -> u64 { flag(a == b) }
+@inline(always) pub fn op_u32_is_eq(a: u32, b: u32) -> u64 { flag(a == b) }
 // bend U32.is_ne 4117ffdf
-@inline(always) pub fn op_u32_is_ne(a: u64, b: u64) -> u64 { flag(a != b) }
+@inline(always) pub fn op_u32_is_ne(a: u32, b: u32) -> u64 { flag(a != b) }
 // bend U32.is_lt 9fb809a2
-@inline(always) pub fn op_u32_is_lt(a: u64, b: u64) -> u64 { flag(a < b) }
+@inline(always) pub fn op_u32_is_lt(a: u32, b: u32) -> u64 { flag(a < b) }
 // bend U32.is_le 2c6b6d57
-@inline(always) pub fn op_u32_is_le(a: u64, b: u64) -> u64 { flag(a <= b) }
+@inline(always) pub fn op_u32_is_le(a: u32, b: u32) -> u64 { flag(a <= b) }
 // bend U32.is_gt 6e2c1f24
-@inline(always) pub fn op_u32_is_gt(a: u64, b: u64) -> u64 { flag(a > b) }
+@inline(always) pub fn op_u32_is_gt(a: u32, b: u32) -> u64 { flag(a > b) }
 // bend U32.is_ge 53ab5d27
-@inline(always) pub fn op_u32_is_ge(a: u64, b: u64) -> u64 { flag(a >= b) }
+@inline(always) pub fn op_u32_is_ge(a: u32, b: u32) -> u64 { flag(a >= b) }
 // bend U32.cmp 2a132567
-@inline(always) pub fn op_u32_cmp(a: u64, b: u64) -> u64 { order(a, b) }
+@inline(always) pub fn op_u32_cmp(a: u32, b: u32) -> u64 { order(a.to_u64(), b.to_u64()) }
 // bend U32.to_nat f12ad3f7
-@inline(always) pub fn op_u32_to_nat(a: u64) -> u64 { a }
+@inline(always) pub fn op_u32_to_nat(a: u32) -> u64 { a.to_u64() }
 // bend U32.from_nat de329745
-@inline(always) pub fn op_u32_from_nat(a: u64) -> u64 { a & MASK }
+@inline(always) pub fn op_u32_from_nat(a: u64) -> u32 { u32_of(a) }
 // bend Nat.add b0e3d589
 @inline(always) pub fn op_nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a.wrapping_add(b)) }
 // bend Nat.double 7923acfd
