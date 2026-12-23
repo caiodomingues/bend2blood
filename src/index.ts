@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { BASE, Rejected, Unsupported, find_laws, load, lower } from "./core.ts";
+import { BASE, Rejected, Unsupported, load, lower } from "./core.ts";
 import { own } from "./own.ts";
 import { lend } from "./lend.ts";
 import { flatten } from "./flat.ts";
@@ -23,15 +23,19 @@ export type CompileError =
   /** A valid program that uses something bend2blood cannot compile yet. */
   | { kind: "unsupported"; message: string };
 
-/** laws: what the test covers, and the laws that it leaves out. Only with the option. */
-export type Compiled = { ok: true; files: ReadonlyMap<string, string>; laws: ReturnType<typeof find_laws> | null } | { ok: false; error: CompileError };
+/** What the test covers, and what it leaves out. */
+export type Laws = { tested: string[]; skipped: { name: string; why: string }[] };
+
+/** laws: only with the option. */
+export type Compiled = { ok: true; files: ReadonlyMap<string, string>; laws: Laws | null } | { ok: false; error: CompileError };
 
 export async function compile(file: string, opts: Options = {}): Promise<Compiled> {
   try {
     const rt = runtime_read();
     const book = await load(file);
-    const laws = opts.laws ? find_laws(book, await load(BASE)) : null;
-    const owned = own(lend(split(join(flatten(lower(book, rt, laws?.laws))))));
+    const owned = own(lend(split(join(flatten(lower(book, rt, opts.laws ? await load(BASE) : null))))));
+    const { entry } = owned;
+    const laws = entry.$ === "laws" ? { tested: entry.laws.map((l) => l.name), skipped: entry.skipped } : null;
     // debug builds never use memory twice, which is how they find mistakes
     const program = opts.debug ? owned : reuse(owned);
     return { ok: true, files: print(program, rt, { package: "app", debug: opts.debug ?? false }), laws };

@@ -1,6 +1,6 @@
 import Base
 
-# Laws over Nat, tested on small numbers, and laws that no test covers yet.
+# Laws over Nat, tested on small numbers, and laws that no test covers.
 
 def add(a: Nat, b: Nat) -> Nat:
   match a:
@@ -84,6 +84,5 @@ law any_type:
 def any_type(A, x):
   {==}
 
-#|skipped on_list: xs is not a Nat
 #|skipped given: e is a condition
-#|skipped any_type: A is not a Nat
+#|skipped any_type: A is a type

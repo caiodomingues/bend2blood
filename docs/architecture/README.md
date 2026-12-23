@@ -68,7 +68,7 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 
 `bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks and what the optimizing steps do, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. Those marked `rejected` are programs that Bend does not compile to a native program either, such as those with effects only in JavaScript. A new failure is an error, and so is a listed program that starts to pass.
 
-With `--laws`, lowering starts from the laws of the file. Each side of the equation becomes a def over the variables of the law, and goes through the same steps as any def. The printed test runs both on every combination of small numbers and compares the words.
+With `--laws`, lowering starts from the laws of the file. Each side of the equation becomes a def over the variables of the law, and goes through the same steps as any def. If all variables are `Nat`, the printed test runs both sides on every combination of small numbers. Otherwise it runs a def that makes values of each type from a seed and a size (`src/laws.ts`). `rt.same` compares the results.
 
 ## Limits
 

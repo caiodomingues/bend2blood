@@ -31,14 +31,14 @@ A program uses all cores by default. `./program +RTS --threads 4` sets the numbe
 
 `--debug` adds checks for memory errors and leaks. It is slower and never reuses memory.
 
-`--laws` compiles the laws of a file instead of its `main`, as a test that runs both sides of each law on small numbers:
+`--laws` compiles the laws of a file instead of its `main`, as a test that runs both sides of each law and compares them:
 
 ```sh
 bun src/cli.ts file.bend -o out --laws
 cd out && blood test --all-reaching --engine native
 ```
 
-Bend proves a law about the source. The test looks for mistakes in the compiled code. So far it covers laws that take and compare only `Nat`, and the command lists the others. A law whose numbers pass 2^48-1 stops the test, since that is the largest `Nat` here.
+Bend proves a law about the source. The test looks for mistakes in the compiled code. Laws over `Nat` run on small numbers. Laws over other types run on 400 values made from the type of each variable, with up to 8 levels of constructors, and a failure prints the values. Laws that involve `F32`, functions, arrays, type parameters or conditions are skipped, and the command lists them. A law whose numbers pass 2^48-1 stops the test, since that is the largest `Nat` here.
 
 ## Speed
 

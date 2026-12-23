@@ -384,20 +384,40 @@ _ => { return rt.absurd().to_u8() }
 0`;
   }
 
-  /** Runs a law on every combination of small numbers. One thread, so no fork takes a slot. */
+  /**
+   * Runs a law on every combination of small numbers, or on made values if it
+   * takes anything else. One thread, so no fork takes a slot.
+   */
   function law({ name, vars, left, right }: Law): string {
+    const run = (f: DefId, xs: string[]) =>
+      called(f, xs.map((x, i) => `, ${held(x, "u64", kind(params.get(f)![i]))}`).join(""), "rt.levels(l)");
     const xs = vars.map((_, i) => `n${i}`);
-    const args = xs.map((x) => `, ${x}`).join("");
-    const at = vars.map((v, i) => `${v} = \${${xs[i]}}`).join(", ");
+    const numbers = vars.every((v) => v.make === null);
     const top = Math.max(2, Math.min(MAX_INPUT, Math.floor(LAW_CASES ** (1 / Math.max(1, vars.length)))));
+    const inputs = numbers ? xs.map((x) => `for ${x} in 0..${top}u64 {`) : [
+      `for i in 0..${MADE_CASES}u64 {`,
+      // small values first, so that the first failure is easy to read
+      ...vars.map((v, k) => {
+        const seed = `rt.gen_next(i, ${k})`;
+        return `let ${xs[k]}: u64 = ${v.make === null ? `rt.gen_nat(${seed})` : run(v.make, [seed, `i * ${MAX_SIZE} / ${MADE_CASES} + 1`])}`;
+      }),
+    ];
+    const say = (s: string) => `rt.show_text(b${quote(s)})`;
     return [
       `test ${quote(`law ${name}`)} {`, "provide { rt.Sys } {",
-      `let m = rt.Mem.new(${LAW_WORDS}, ${opts.debug}, 1)`, "let l = rt.open_thread(m, 0)",
-      ...xs.map((x) => `for ${x} in 0..${top}u64 {`),
-      `let x: u64 = ${called(left, args, "rt.levels(l)")}`,
-      `let y: u64 = ${called(right, args, "rt.levels(l)")}`,
-      `if x != y { std.test.assert_eq("${name}${at && ` at ${at}`}: left and right", x, y) }`,
-      ...xs.map(() => "}"),
+      `let m = rt.Mem.new(${opts.debug ? DEBUG_WORDS : HEAP_WORDS}, ${opts.debug}, 1)`, "let l = rt.open_thread(m, 0)",
+      ...inputs,
+      // each side takes its own reference, and one stays to show
+      ...xs.map((x) => `rt.keep(m, ${x}, 2)`),
+      `let x: u64 = ${run(left, xs)}`,
+      `let y: u64 = ${run(right, xs)}`,
+      "if !rt.same(m, mut l, x, y) {",
+      say(`${name} fails`),
+      ...vars.flatMap((v, i) => [say(`${i === 0 ? " for " : ", "}${v.name} = `), `let _ = ${run(v.show, [xs[i]])}`]),
+      say("\n"),
+      `std.test.fail_msg(${quote(name)})`, "}",
+      ...["x", "y", ...xs].map((x) => `rt.sink(m, mut l, ${x})`),
+      ...(numbers ? xs.map(() => "}") : ["}"]),
       "rt.close(m, mut l)", ...(opts.debug ? ["assert m.live() == 0"] : []),
       "}", "}",
     ].join("\n");
@@ -518,7 +538,9 @@ const nested = (a: number, b: number) => a === b ? a + 1 : Math.max(a, b);
 /** Laws run on numbers below this, or fewer if they have many variables. */
 const MAX_INPUT = 8;
 const LAW_CASES = 4096;
-const LAW_WORDS = 1 << 24;
+/** Made values: how many, and up to how many constructors deep. */
+const MADE_CASES = 400;
+const MAX_SIZE = 8;
 
 /** What running effects may need. */
 const SERVICES = "rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random";

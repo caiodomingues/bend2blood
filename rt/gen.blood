@@ -1,0 +1,42 @@
+namespace rt
+
+// Inputs for the laws of a program. A value follows from a seed and a size, so
+// a failed test can be run again.
+
+/// The seed of part i of the value that a seed stands for.
+pub fn gen_next(seed: u64, i: u64) -> u64 {
+    // splitmix64, cut to a word that is never a node
+    let z: u64 = seed.wrapping_add((i + 1).wrapping_mul(11400714819323198485))
+    z = (z ^ (z >> 30)).wrapping_mul(13787848793156543929)
+    z = (z ^ (z >> 27)).wrapping_mul(10723151780598845931)
+    (z ^ (z >> 31)) >> 3
+}
+
+pub fn gen_less(size: u64) -> u64 { if size == 0 { 0 } else { size - 1 } }
+
+/// Picks one of n constructors. `small` is the one that ends a recursive type,
+/// rare until size is 0 and then the only choice; n if any choice ends.
+pub fn gen_con(seed: u64, size: u64, n: u64, small: u64) -> u64 {
+    let r: u64 = gen_next(seed, 100)
+    if small == n || n == 1 { return r % n }
+    if size == 0 || r % 8 == 0 { return small }
+    let k: u64 = (r >> 8) % (n - 1)
+    if k >= small { k + 1 } else { k }
+}
+
+/// Small, because defs often take that many steps.
+pub fn gen_nat(seed: u64) -> u64 { gen_next(seed, 101) % 9 }
+
+/// Half of them small, so that equal ones meet; the others from the whole range or near its ends.
+pub fn gen_u32(seed: u64) -> u32 {
+    let r: u64 = gen_next(seed, 102)
+    let v: u64 = (r >> 8) & 4294967295
+    match r % 8 {
+        0 => 4294967295u32 - (v % 4).to_u32()
+        1 => 2147483646u32 + (v % 4).to_u32()
+        2 | 3 => v.to_u32()
+        _ => (v % 8).to_u32()
+    }
+}
+
+pub fn gen_char(seed: u64) -> u32 { (32 + gen_next(seed, 103) % 95).to_u32() }

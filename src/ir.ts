@@ -126,18 +126,21 @@ export type Program<P extends Phase> = {
     /** show writes the value to standard output. */
     | { $: "value"; main: DefId; show: DefId }
     /** No program, but laws to test. */
-    | { $: "laws"; laws: Law[] };
+    | { $: "laws"; laws: Law[]; skipped: { name: string; why: string }[] };
 };
 
-/** Two defs that must answer the same for any numbers. */
-export type Law = { name: string; vars: string[]; left: DefId; right: DefId };
+/**
+ * Two defs that must answer the same for any values of the variables. make
+ * takes a seed and a size, and is null for a Nat, which needs none.
+ */
+export type Law = { name: string; vars: { name: string; make: DefId | null; show: DefId }[]; left: DefId; right: DefId };
 
 /** The defs that the printed code calls by itself. Their signatures must stay. */
 export function entry_defs({ entry: e }: { entry: Program<Phase>["entry"] }): DefId[] {
   switch (e.$) {
     case "io": return [e.main, e.emit];
     case "value": return [e.main, e.show];
-    case "laws": return e.laws.flatMap((l) => [l.left, l.right]);
+    case "laws": return e.laws.flatMap((l) => [l.left, l.right, ...l.vars.flatMap((v) => v.make ? [v.make, v.show] : [v.show])]);
   }
 }
 

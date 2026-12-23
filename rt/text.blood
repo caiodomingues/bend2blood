@@ -45,6 +45,9 @@ priv fn push_char(mut out: std.bytes.Bytes, code: u64) {
     out.push_byte((0x80 | (c & 63)).to_u8())
 }
 
+/// Writes text of the compiler's own to standard output.
+pub fn show_text(s: [u8]) needs { Sys } { if Sys.write(1, s) < 0 { quit(1) } }
+
 /// Writes a Bend String to standard output, for a main that is a plain value.
 pub fn show_out(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys } {
     let out = take_text(m, mut l, s)

@@ -18,7 +18,7 @@ if (values.help) {
   if (r.ok) {
     write_package(r.files, values.out);
     if (r.laws) {
-      console.log(`${r.laws.laws.length} laws to test: run "blood test --all-reaching --engine native" in ${values.out}`);
+      console.log(`${r.laws.tested.length} laws to test: run "blood test --all-reaching --engine native" in ${values.out}`);
       for (const { name, why } of r.laws.skipped) console.log(`skipped ${name}: ${why}`);
     }
   } else {

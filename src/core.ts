@@ -1,7 +1,8 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
-import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Law, type Local, Locals, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, Locals, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
+import { lower_laws } from "./laws.ts";
 import type { Runtime } from "./rt.ts";
 
 // The only module that sees Bend's own types.
@@ -51,8 +52,8 @@ export function def_hash(book: Bend.Book, name: string): string {
   return crypto.createHash("sha256").update(text).digest("hex").slice(0, 8);
 }
 
-/** With `laws`, the program is a test of the laws in the file instead of its main. */
-export function lower(book: Bend.Book, rt: Runtime, laws: string[] | null = null): Program<"raw"> {
+/** With `base`, the program is a test of the laws that book adds to it instead of its main. */
+export function lower(book: Bend.Book, rt: Runtime, base: Bend.Book | null = null): Program<"raw"> {
   const defs: Def<"raw">[] = [];
   const codes: DefId[] = [];
   const locals = new Locals();
@@ -486,7 +487,16 @@ export function lower(book: Bend.Book, rt: Runtime, laws: string[] | null = null
     for (const [k, tag] of rt.ctors) {
       if (book.ctrs[k] && ctor(k).tag !== tag) throw new Error(`Base changed the order of ${k}: update rt/ctors.blood`);
     }
-    if (laws) return { $: "laws", laws: laws.map(law) };
+    if (base) {
+      const show = (T: Term) => need(`show value ${Bend.term_key(Bend.term_lower(T))}`, () => {
+        const v = local(shape(T));
+        const out: Pending = [];
+        show_value(out, T, ref(v), "");
+        return { params: [v], body: wrap(out, { $: "ret", e: { $: "atom", a: ZERO } }) };
+      });
+      const x = { book, local, bind, wrap, need, shape, packed, show, ctor_tag: (k: string) => ctor(k).tag, fresh: () => opened += 1 };
+      return { $: "laws", ...lower_laws({ ...x, body: (env, t) => body(env, t, [], null) }, base) };
+    }
     const main = book.tlds.main;
     if (main?.$ !== "Def") throw new Unsupported("a file without main");
     const T = Bend.term_wnf(book, main.T);
@@ -505,17 +515,6 @@ export function lower(book: Bend.Book, rt: Runtime, laws: string[] | null = null
       return { params: [x], body: wrap(out, { $: "ret", e: { $: "atom", a: ZERO } }) };
     });
     return { $: "value", main: def("main"), show };
-  }
-
-  /** Each side of the equation becomes a def over the variables of the law. */
-  function law(k: string): Law {
-    const { doms: ds, ret } = Bend.tele_unbind(book, tld(k).T);
-    if (ret.$ !== "Eql") throw new Error(`${k} is not a law`);
-    const side = (name: string, t: Term) => need(`${k} ${name}`, () => {
-      const params = ds.map((x) => local(shape(x[2])));
-      return { params, body: body(new Map(params.map((v, i) => [i, ref(v)])), t, [], null) };
-    });
-    return { name: k, vars: ds.map((x) => x[1]), left: side("left", ret.a), right: side("right", ret.b) };
   }
 
   // Show: writes a value in Bend's own syntax, by its type
@@ -594,26 +593,6 @@ export function lower(book: Bend.Book, rt: Runtime, laws: string[] | null = null
   return {
     defs, codes, locals, effects: [...effects.values()], entry: start,
   };
-}
-
-/** The laws that book adds to base: those that a test can check, and why not the others. */
-export function find_laws(book: Bend.Book, base: Bend.Book): { laws: string[]; skipped: { name: string; why: string }[] } {
-  const laws: string[] = [];
-  const skipped: { name: string; why: string }[] = [];
-  const is_nat = (T: Term) => {
-    const t = Bend.term_wnf(book, T);
-    return t.$ === "ADT" && t.k === "Nat";
-  };
-  for (const [name, d] of Object.entries(book.tlds)) {
-    if (d.$ !== "Def" || d.m !== "" || base.tlds[name]) continue;
-    const { doms, ret } = Bend.tele_unbind(book, d.T);
-    if (ret.$ !== "Eql") continue;
-    const other = doms.find((x) => !is_nat(x[2]));
-    const why = other ? `${other[1]} is ${Bend.term_wnf(book, other[2]).$ === "Eql" ? "a condition" : "not a Nat"}` : is_nat(ret.T) ? null : "it does not compare Nats";
-    if (why === null) laws.push(name);
-    else skipped.push({ name, why });
-  }
-  return { laws, skipped };
 }
 
 export const BASE = path.join(Bend.BEND_DIR, "base.bend");
