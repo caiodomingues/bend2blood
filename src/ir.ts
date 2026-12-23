@@ -41,10 +41,11 @@ export type Body<P extends Phase> =
   /** `yes` owns the binds instead of s; `no` still owns s. No `no`: the test always holds. */
   | ({ $: "if"; s: Local; t: Test; yes: Body<P>; no: Body<P> | null }
     /**
-     * kept: `yes` reads s again, so the match must not take the last reference.
+     * how: "take" ends a reference to s. "keep" does not, since `yes` reads s
+     * again. "read" is for a lent s: the binds are lent too.
      * spare: gets the memory of s, or 0 if something else still refers to s.
      */
-    & (P extends "owned" ? { kept: boolean; spare: Local | null } : {}))
+    & (P extends "owned" ? { how: "take" | "keep" | "read"; spare: Local | null } : {}))
   /** Calls that may run at the same time. Each goes to a def in codes. */
   | { $: "fork"; vs: Local[]; calls: Call[]; k: Body<P> }
   /** A call of a def that answers many. */
@@ -68,6 +69,8 @@ export type Def<P extends Phase> = {
   body: Body<P>;
   /** The record it answers with, if its type is one. */
   record: Rec | null;
+  /** Parameters that stay with the caller: the def reads them and never ends a reference. */
+  lent: ReadonlySet<number>;
   /** How many fields it answers instead of one value. */
   many: number | null;
 };

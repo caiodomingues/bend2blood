@@ -33,29 +33,27 @@ A program uses all cores by default. `./program +RTS --threads 4` sets the numbe
 
 ## Speed
 
-Slower than the C that Bend itself produces, which can also use the GPU. All 17 of Bend's runtime benchmarks give the right answer. Seconds with 8 threads on an 8-core Mac, CPU only, one run each:
+On a CPU, between about the same speed as the C that Bend itself produces and four times slower. That C can also use the GPU, which is much faster on some programs. All 17 of Bend's runtime benchmarks give the right answer. Seconds with 8 threads on an 8-core Mac, CPU only (`--gpu off` for Bend), one run each:
 
 | Benchmark | bend2blood | Bend's C |
 |---|---|---|
-| gameoflife | 2.6 | 2.3 |
-| mandelbrot | 1.6 | 1.1 |
-| merkle | 2.0 | 1.2 |
-| queens | 2.8 | 1.5 |
-| hashmap | 1.3 | 0.7 |
-| raytrace | 3.4 | 1.5 |
-| nbody | 3.0 | 1.2 |
-| tree-radix | 2.9 | 1.0 |
-| tree-bitonic | 13.1 | 2.2 |
-| lexer | 4.3 | 0.7 |
-| symreg | 6.5 | 1.0 |
-| tree-matmul | 7.5 | 1.1 |
-| kmeans | 6.4 | 0.8 |
-| bfs | 7.6 | 0.8 |
-| editdist | 11.0 | 1.0 |
-| terrain | 8.6 | 0.6 |
-| histogram | 10.0 | 0.6 |
-
-Programs that work mostly on arrays are the furthest behind.
+| hashmap | 0.5 | 0.6 |
+| gameoflife | 1.9 | 2.1 |
+| symreg | 0.9 | 0.9 |
+| nbody | 1.2 | 1.2 |
+| merkle | 1.4 | 1.2 |
+| queens | 1.5 | 1.3 |
+| mandelbrot | 1.3 | 1.0 |
+| editdist | 1.3 | 0.9 |
+| raytrace | 2.1 | 1.3 |
+| tree-radix | 1.9 | 0.9 |
+| lexer | 1.2 | 0.6 |
+| tree-matmul | 1.8 | 0.8 |
+| terrain | 1.2 | 0.5 |
+| bfs | 1.9 | 0.8 |
+| tree-bitonic | 5.8 | 1.6 |
+| kmeans | 2.1 | 0.6 |
+| histogram | 1.8 | 0.5 |
 
 ## Develop
 

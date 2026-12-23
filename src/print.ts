@@ -26,6 +26,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     for (const d of p.defs) if (rec.has(d.id) && d.params.length > 0 && !code.has(d.id)) code.set(d.id, code.size);
   }
   const codes = [...code.keys()];
+  const lent = new Map(p.defs.map((d) => [d.id, d.lent]));
   const atom = (a: Atom) => a.$ === "word" ? `${a.n}u64` : `v${a.v}`;
 
   /** Statements, then the expression that holds the value. */
@@ -60,10 +61,12 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     return rec.has(d) && (e.$ === "call" ? rec.has(e.f) : e.$ === "apply") ? ["rt.deeper(mut l)", s, "rt.shallower(mut l)"] : [s];
   }
 
+  /** A closure owns what it holds, so what is lent to the call gets a reference. */
   function closure(c: Call, name: string): string[] {
     const xs = c.xs.slice(0, -1);
+    const keeps = c.xs.flatMap((a, i) => lent.get(c.f)!.has(i) && a.$ === "var" ? [`rt.keep(m, v${a.v}, 1)`] : []);
     const [pre, x] = rhs({ $: "clo", code: c.f, xs }, name);
-    return pre.length === 0 ? [`let ${name}: u64 = ${x}`] : pre;
+    return [...keeps, ...(pre.length === 0 ? [`let ${name}: u64 = ${x}`] : pre)];
   }
 
   function block(d: DefId, b: Body<"owned">, out: string[]): void {
@@ -126,7 +129,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         case "if": {
           // Blood's parser limits how deep blocks can nest, so the deeper
           // branch goes after the block instead of inside it.
-          const yes = [...test_lets(b.s, b.t, b.kept, b.spare)];
+          const yes = [...test_lets(b.s, b.t, b.how, b.spare)];
           block(d, b.yes, yes);
           if (!b.no) {
             out.push(...yes);
@@ -157,8 +160,8 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     }
   }
 
-  function test_lets(s: Local, t: Extract<Body<"owned">, { $: "if" }>["t"], shared: boolean, spare: Local | null): string[] {
-    const kept = shared ? [`rt.keep(m, v${s}, 1)`] : [];
+  function test_lets(s: Local, t: Extract<Body<"owned">, { $: "if" }>["t"], how: "take" | "keep" | "read", spare: Local | null): string[] {
+    const kept = how === "keep" ? [`rt.keep(m, v${s}, 1)`] : [];
     switch (t.$) {
       case "zero": return [];
       case "succ": return [`let v${t.pred}: u64 = v${s} - 1`];
@@ -169,13 +172,13 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         return [
           `let v${t.low}: u64 = rt.array_half(m, mut l, v${s}, 0)`,
           `let v${t.high}: u64 = rt.array_half(m, mut l, v${s}, 1)`,
-          ...(shared ? [] : [`rt.sink(m, mut l, v${s})`]),
+          ...(how === "keep" ? [] : [`rt.sink(m, mut l, v${s})`]),
         ];
       case "ctor":
         return t.binds.length === 0 ? [] : [
           ...kept,
           ...t.binds.map((v, i) => `let v${v}: u64 = rt.field(m, v${s}, ${i})`),
-          spare === null ? `rt.unpack(m, mut l, v${s}, ${t.binds.length})` : `let v${spare}: u64 = rt.empty(m, mut l, v${s})`,
+          ...(how === "read" ? [] : [spare === null ? `rt.unpack(m, mut l, v${s}, ${t.binds.length})` : `let v${spare}: u64 = rt.empty(m, mut l, v${s})`]),
         ];
     }
   }
@@ -200,6 +203,12 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     ].join("\n");
   }
 
+  function answer(d: Def<"owned">, call: string): string[] {
+    const body = d.many !== null ? boxed(call, d.many) : d.lent.size > 0 ? [`let r: u64 = ${call}`, "r"] : [call];
+    const ends = [...d.lent].map((i) => `rt.sink(m, mut l, ${i === d.params.length - 1 ? "x" : `c${i}`})`);
+    return [...body.slice(0, -1), ...ends, body.at(-1)!];
+  }
+
   /** Calls the def a closure points to, on its captures and one argument. */
   function dispatch(): string {
     const groups: string[] = [];
@@ -209,11 +218,11 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const caps = d.params.length - 1;
         const cs = [...Array(caps).keys()];
         const call = `${fns.get(id)}(m, mut l${cs.map((c) => `, c${c}`).join("")}, x)`;
-        return caps === 0 && d.many === null ? `${at + i} => ${call}` : [
+        return caps === 0 && d.many === null && d.lent.size === 0 ? `${at + i} => ${call}` : [
           `${at + i} => {`,
           ...cs.map((c) => `let c${c}: u64 = rt.field(m, f, ${c})`),
           ...(caps === 0 ? [] : [`rt.unpack(m, mut l, f, ${caps})`]),
-          ...(d.many === null ? [call] : boxed(call, d.many)), "}",
+          ...answer(d, call), "}",
         ].join("\n");
       });
       groups.push(`fn apply${groups.length}(m: rt.Mem, mut l: rt.Lane, k: u64, f: u64, x: u64) -> u64 needs { rt.Sys } {\nmatch k {\n${arms.join("\n")}\n_ => rt.absurd()\n}\n}`);

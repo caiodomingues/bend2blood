@@ -44,7 +44,7 @@ export function reuse(p: Program<"owned">): Program<"owned"> {
         const n = b.t.$ === "ctor" ? b.t.binds.length : 0;
         const have = spares.get(n) ?? [];
         const no = b.no && go(b.no, spares);
-        if (n === 0 || b.kept || most(b.yes, n) <= have.length) return { ...b, yes: go(b.yes, spares), no };
+        if (n === 0 || b.how !== "take" || most(b.yes, n) <= have.length) return { ...b, yes: go(b.yes, spares), no };
         const spare = next++;
         words.add(spare);
         return { ...b, spare, yes: go(b.yes, new Map(spares).set(n, [...have, spare])), no };

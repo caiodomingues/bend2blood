@@ -2,13 +2,12 @@ namespace rt
 
 /// A Bend String from UTF-8.
 pub fn text(m: Mem, mut l: Lane, s: str) -> u64 needs { Sys } {
-    let chars: Vec<u64> = []
-    for c in s.chars() { chars.push(c.to_u64()) }
     let out: u64 = SNIL
-    let i: u64 = chars.len()
-    while i > 0 {
-        i -= 1
-        out = cons(m, mut l, SCON, chars[i], out)
+    let last: u64 = SNIL
+    for c in s.chars() {
+        let n: u64 = cons(m, mut l, SCON, c.to_u64(), SNIL)
+        if last == SNIL { out = n } else { put(m, last, 1, n) }
+        last = n
     }
     out
 }

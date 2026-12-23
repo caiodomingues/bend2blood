@@ -11,6 +11,7 @@ Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
 | Optimize | `src/opt.ts` | Copies small defs into their callers, then drops matches on constructors built nearby and the constructors themselves. An array read then needs no pair. |
 | Flatten | `src/flat.ts` | Passes records between defs as separate fields, in parameters and in answers, guided by the types that lowering kept. A loop that carries a pair then allocates nothing. |
 | Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
+| Lend | `src/lend.ts` | Finds parameters that a def only reads and that some caller still needs. The caller keeps its reference, so walking a shared tree counts nothing. |
 | Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
 | Reuse | `src/reuse.ts` | Builds new nodes in the memory of nodes that a match just took apart. Off in debug builds. |
 | Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. |

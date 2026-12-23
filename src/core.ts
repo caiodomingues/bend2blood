@@ -168,7 +168,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   function need(id: DefId, make: () => Made): DefId {
     if (!queued.has(id)) {
       queued.add(id);
-      queue.push(() => defs.push({ id, record: null, many: null, ...make() }));
+      queue.push(() => defs.push({ id, record: null, lent: new Set(), many: null, ...make() }));
     }
     return id;
   }

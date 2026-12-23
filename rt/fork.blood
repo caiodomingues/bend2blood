@@ -42,8 +42,8 @@ pub fn open_thread(m: Mem, id: u64) -> Lane {
 }
 
 @inline pub fn can_fork(l: Lane) -> bool { l.forks < l.max_forks }
-@inline pub fn deeper(mut l: Lane) { l.depth += 1 }
-@inline pub fn shallower(mut l: Lane) { l.depth -= 1 }
+@inline pub fn deeper(mut l: Lane) { l.depth = l.depth.wrapping_add(1) }
+@inline pub fn shallower(mut l: Lane) { l.depth = l.depth.wrapping_sub(1) }
 @inline pub fn too_deep(l: Lane) -> bool { l.depth > l.max_depth }
 
 priv fn new_job(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {

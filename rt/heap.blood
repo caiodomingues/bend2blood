@@ -147,7 +147,8 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
 /// is used; a constructor without fields is an immediate, never a node.
 @inline pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } {
     if CHECKED { assert fields > 0 && fields <= MAX_FIELDS }
-    take(m, mut l, (tag << 40) | (fields << 24))
+    let header: u64 = (tag << 40) | (fields << 24)
+    if fields >= FIELDS { take(m, mut l, header) } else { take_from(m, mut l, fields, header) }
 }
 
 /// Matches a node like `unpack`, but keeps its block for the caller, who must
@@ -184,12 +185,13 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
     if fields == 0 { 1u64 << (h >> 40) } else { fields }
 }
 
-@inline priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } {
-    let c: u64 = class_of(header)
+priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } { take_from(m, mut l, class_of(header), header) }
+
+@inline priv fn take_from(m: Mem, mut l: Lane, c: u64, header: u64) -> u64 needs { Sys } {
     if l.free[c] == 0 { restock(m, mut l, c) }
     let i: u64 = l.free[c]
     l.free[c] = read(m.w.view_of(), i + 1)
-    l.count[c] -= room(c)
+    l.count[c] = l.count[c].wrapping_sub(room(c))
     if CHECKED { l.live += 1 }
     write(m.w.view_of(), i, header)
     NODE | i
@@ -317,7 +319,7 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
     let c: u64 = class_of(h)
     write(ws, i + 1, l.free[c])
     l.free[c] = i
-    l.count[c] += room(c)
+    l.count[c] = l.count[c].wrapping_add(room(c))
     if l.count[c] >= BATCH { set_aside(m, mut l, c) }
 }
 

@@ -287,11 +287,24 @@ function each_call(b: Body<"raw">, f: (id: DefId) => void): void {
  * applying it where it is made becomes one.
  */
 function cyclic(p: Program<"raw">): ReadonlySet<DefId> {
+  const group = cyclic_groups(p);
+  const size = new Map<number, number>();
+  group.forEach((g) => size.set(g, (size.get(g) ?? 0) + 1));
   const out = new Set<DefId>();
+  for (const d of p.defs) {
+    if (size.get(group.get(d.id)!)! > 1) out.add(d.id);
+    each_call(d.body, (f) => f === d.id && out.add(f));
+    walk(d.body, (b) => b.$ === "again" && out.add(d.id));
+  }
+  return out;
+}
+
+/** Defs that can reach each other get the same number. */
+export function cyclic_groups(p: Program<"raw">): ReadonlyMap<DefId, number> {
+  const out = new Map<DefId, number>();
   const to = new Map(p.defs.map((d) => {
     const ids = new Set<DefId>();
     each_call(d.body, (f) => ids.add(f));
-    walk(d.body, (b) => b.$ === "again" && out.add(d.id));
     return [d.id, [...ids]] as const;
   }));
   // Tarjan's algorithm, with its own stack since programs can nest deeply
@@ -314,7 +327,6 @@ function cyclic(p: Program<"raw">): ReadonlySet<DefId> {
       const top = work.at(-1)!;
       const f = to.get(top.id)![top.i++];
       if (f !== undefined) {
-        if (f === top.id) out.add(f);
         if (!index.has(f)) enter(f);
         else if (open.has(f)) low.set(top.id, Math.min(low.get(top.id)!, index.get(f)!));
         continue;
@@ -323,9 +335,11 @@ function cyclic(p: Program<"raw">): ReadonlySet<DefId> {
       const up = work.at(-1);
       if (up) low.set(up.id, Math.min(low.get(up.id)!, low.get(top.id)!));
       if (low.get(top.id) !== index.get(top.id)) continue;
-      const group = order.splice(order.indexOf(top.id));
-      group.forEach((id) => open.delete(id));
-      if (group.length > 1) group.forEach((id) => out.add(id));
+      const number = index.get(top.id)!;
+      for (const id of order.splice(order.indexOf(top.id))) {
+        open.delete(id);
+        out.set(id, number);
+      }
     }
   }
   return out;
