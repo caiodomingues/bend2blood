@@ -1,0 +1,112 @@
+namespace rt
+
+const MASK: u64 = 4294967295
+const NAT_END: u64 = 281474976710656
+
+pub fn absurd() -> u64 {
+    assert false
+    0
+}
+
+pub fn is_ctor(m: Mem, w: u64, t: u64) -> bool { is_node(w) && tag(m, w) == t }
+
+@inline priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
+@inline priv fn order(a: u64, b: u64) -> u64 { if a < b { 0 } else { if a == b { 1 } else { 2 } } }
+@inline priv fn nat(a: u64) -> u64 needs { Sys } {
+    if a >= NAT_END { stop(NAT_OVERFLOW) }
+    a
+}
+
+pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a + b) }
+pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
+
+/// A Bend String: SCon cells ending in SNil.
+pub fn text(m: Mem, mut l: Lane, s: str, nil: u64, con: u64) -> u64 needs { Sys } {
+    let chars: Vec<u64> = []
+    for c in s.chars() { chars.push(c.to_u64()) }
+    let out: u64 = nil
+    let i: u64 = chars.len()
+    while i > 0 {
+        i -= 1
+        let cell: u64 = alloc(m, mut l, con, 2)
+        put(m, cell, 0, chars[i])
+        put(m, cell, 1, out)
+        out = cell
+    }
+    out
+}
+
+// bend U32.add a6649135
+@inline pub fn op_u32_add(a: u64, b: u64) -> u64 { (a + b) & MASK }
+// bend U32.sub f71d0b4f
+@inline pub fn op_u32_sub(a: u64, b: u64) -> u64 { a.wrapping_sub(b) & MASK }
+// bend U32.mul dfaab654
+@inline pub fn op_u32_mul(a: u64, b: u64) -> u64 { a.wrapping_mul(b) & MASK }
+// bend U32.div 4235efa6
+@inline pub fn op_u32_div(a: u64, b: u64) -> u64 { if b == 0 { 0 } else { a / b } }
+// bend U32.mod 15543dec
+@inline pub fn op_u32_mod(a: u64, b: u64) -> u64 { if b == 0 { a } else { a % b } }
+// bend U32.and 1ca9b035
+@inline pub fn op_u32_and(a: u64, b: u64) -> u64 { a & b }
+// bend U32.or 56451c0e
+@inline pub fn op_u32_or(a: u64, b: u64) -> u64 { a | b }
+// bend U32.xor d45c6ecf
+@inline pub fn op_u32_xor(a: u64, b: u64) -> u64 { a ^ b }
+// bend U32.not db53030c
+@inline pub fn op_u32_not(a: u64) -> u64 { a ^ MASK }
+// bend U32.inc 069e19f2
+@inline pub fn op_u32_inc(a: u64) -> u64 { (a + 1) & MASK }
+// bend U32.shl 79f94105
+@inline pub fn op_u32_shl(a: u64) -> u64 { (a << 1u64) & MASK }
+// bend U32.shr 75920ae5
+@inline pub fn op_u32_shr(a: u64) -> u64 { a >> 1u64 }
+// bend U32.shln c8aaa58b
+@inline pub fn op_u32_shln(a: u64, b: u64) -> u64 { if b >= 32 { 0 } else { (a << b) & MASK } }
+// bend U32.shrn 53c38fd9
+@inline pub fn op_u32_shrn(a: u64, b: u64) -> u64 { if b >= 32 { 0 } else { a >> b } }
+// bend U32.is_zero f5bd6860
+@inline pub fn op_u32_is_zero(a: u64) -> u64 { flag(a == 0) }
+// bend U32.is_eq 6bbaad5b
+@inline pub fn op_u32_is_eq(a: u64, b: u64) -> u64 { flag(a == b) }
+// bend U32.is_ne 4117ffdf
+@inline pub fn op_u32_is_ne(a: u64, b: u64) -> u64 { flag(a != b) }
+// bend U32.is_lt 9fb809a2
+@inline pub fn op_u32_is_lt(a: u64, b: u64) -> u64 { flag(a < b) }
+// bend U32.is_le 2c6b6d57
+@inline pub fn op_u32_is_le(a: u64, b: u64) -> u64 { flag(a <= b) }
+// bend U32.is_gt 6e2c1f24
+@inline pub fn op_u32_is_gt(a: u64, b: u64) -> u64 { flag(a > b) }
+// bend U32.is_ge 53ab5d27
+@inline pub fn op_u32_is_ge(a: u64, b: u64) -> u64 { flag(a >= b) }
+// bend U32.cmp 2a132567
+@inline pub fn op_u32_cmp(a: u64, b: u64) -> u64 { order(a, b) }
+// bend U32.to_nat f12ad3f7
+@inline pub fn op_u32_to_nat(a: u64) -> u64 { a }
+// bend U32.from_nat de329745
+@inline pub fn op_u32_from_nat(a: u64) -> u64 { a & MASK }
+// bend Nat.add b0e3d589
+@inline pub fn op_nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a + b) }
+// bend Nat.double 7923acfd
+@inline pub fn op_nat_double(a: u64) -> u64 needs { Sys } { nat(a + a) }
+// bend Nat.sub 7db847d4
+@inline pub fn op_nat_sub(a: u64, b: u64) -> u64 { if a < b { 0 } else { a - b } }
+// bend Nat.cmp f8bd2b0c
+@inline pub fn op_nat_cmp(a: u64, b: u64) -> u64 { order(a, b) }
+// bend Nat.is_lt 5181590e
+@inline pub fn op_nat_is_lt(a: u64, b: u64) -> u64 { flag(a < b) }
+// bend Nat.min 6c24c9c2
+@inline pub fn op_nat_min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+// bend Nat.max 1429fd20
+@inline pub fn op_nat_max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+// bend Nat.mul 19b0c74a
+pub fn op_nat_mul(a: u64, b: u64) -> u64 needs { Sys } {
+    if b != 0 && a > (NAT_END - 1) / b { stop(NAT_OVERFLOW) }
+    a * b
+}
+// bend Nat.divmod f5a7f02e
+pub fn op_nat_divmod(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
+    let pair: u64 = alloc(m, mut l, 0, 2)
+    put(m, pair, 0, if b == 0 { 0 } else { a / b })
+    put(m, pair, 1, if b == 0 { a } else { a % b })
+    pair
+}

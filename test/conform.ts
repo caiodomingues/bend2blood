@@ -1,0 +1,96 @@
+// Compiles Bend's own test programs, runs them, and compares the output with
+// the `#|` lines in each file. test/known.tsv lists the programs that do not
+// pass yet: any other failure, or a listed program that now passes, is an error.
+//
+//   bun test/conform.ts [--update] [--jobs N] [filter ...]
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { parseArgs } from "node:util";
+
+const ROOT = path.join(import.meta.dir, "..");
+const TESTS = path.join(ROOT, "vendor/bend2/tests");
+const KNOWN = path.join(import.meta.dir, "known.tsv");
+const SUITES = ["run", "compile", "reg", "base", "eval"];
+/** Output of the checker itself, not of a compiled program. */
+const CHECKER = /SOME PROOFS|ALL PROOFS|^Error/m;
+
+type Status = "pass" | "skip" | "unsupported" | "rejected" | "crash" | "build" | "leak" | "diff";
+type Result = { name: string; status: Status; detail: string };
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { update: { type: "boolean" }, jobs: { type: "string" } },
+});
+const jobs = Number(values.jobs ?? Math.max(1, os.cpus().length - 2));
+
+function run(cmd: string[], cwd: string, seconds: number): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((done) => {
+    const p = spawn(cmd[0], cmd.slice(1), { cwd, stdio: ["ignore", "pipe", "pipe"], timeout: seconds * 1000, killSignal: "SIGKILL" });
+    let out = "";
+    let err = "";
+    p.stdout.on("data", (d) => out += d);
+    p.stderr.on("data", (d) => err += d);
+    p.on("error", (e) => done({ code: 127, out, err: String(e) }));
+    p.on("close", (code, signal) => done({ code: code ?? 128 + os.constants.signals[signal!], out, err }));
+  });
+}
+
+const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replace(/\s+/g, " ").slice(0, 140);
+
+async function check(name: string, dir: string): Promise<Result> {
+  const file = path.join(TESTS, name + ".bend");
+  const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
+  const want = lines.map((l) => l.slice(2)).join("\n");
+  if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
+  const result = (status: Status, detail = ""): Result => ({ name, status, detail: brief(detail) });
+
+  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, "--debug"], ROOT, 60);
+  if (c.code === 3) return result("unsupported", c.err.replace("bend2blood: not supported yet: ", ""));
+  if (c.code === 1 && !c.err.includes("Bun v")) return result("rejected", c.err);
+  if (c.code !== 0) return result("crash", c.err.match(/^.*[Ee]rror: .*$/m)?.[0] ?? c.err);
+  const b = await run(["blood", "build", "-o", "./out"], dir, 120);
+  if (b.code !== 0) return result("build", b.err || b.out);
+  const r = await run(["./out"], dir, 20);
+  if (r.err.includes("nodes leaked")) return result("leak", r.err);
+  const got = ((r.out + r.err).replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
+  return got === want ? result("pass") : result("diff", `exit ${r.code}, got ${brief(got).slice(0, 60)}, want ${brief(want).slice(0, 60)} ${r.err}`);
+}
+
+const names = SUITES.flatMap((s) =>
+  fs.readdirSync(path.join(TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
+).filter((n) => positionals.length === 0 || positionals.some((p) => n.includes(p)));
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend2blood-"));
+const results: Result[] = [];
+let next = 0;
+await Promise.all(Array.from({ length: jobs }, async () => {
+  while (next < names.length) {
+    const i = next++;
+    const dir = path.join(tmp, String(i));
+    results[i] = await check(names[i], dir);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+fs.rmSync(tmp, { recursive: true, force: true });
+
+const counts: Partial<Record<Status, number>> = {};
+for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
+console.log(Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", "));
+
+const known = new Map((fs.existsSync(KNOWN) ? fs.readFileSync(KNOWN, "utf8") : "").split("\n").filter(Boolean).map((l) => {
+  const [name, status, ...rest] = l.split("\t");
+  return [name, { name, status, detail: rest.join("\t") }] as const;
+}));
+if (values.update) {
+  for (const r of results) {
+    if (r.status === "pass" || r.status === "skip") known.delete(r.name);
+    else known.set(r.name, r);
+  }
+  fs.writeFileSync(KNOWN, [...known.values()].map((r) => `${r.name}\t${r.status}\t${r.detail}\n`).sort().join(""));
+} else {
+  const wrong = results.filter((r) => r.status !== "skip" && r.status !== (known.get(r.name)?.status ?? "pass"));
+  for (const r of wrong) console.log(`${r.name}: expected ${known.get(r.name)?.status ?? "pass"}, got ${r.status} ${r.detail}`);
+  process.exitCode = wrong.length === 0 ? 0 : 1;
+}

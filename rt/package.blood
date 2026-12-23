@@ -1,4 +1,5 @@
 Package {
     name: "rt"
     version: "0.1.0"
+    ffi: Ffi { symbols: ["write", "_exit", "bend_*", "pthread_*"] }
 }

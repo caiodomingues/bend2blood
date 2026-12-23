@@ -1,0 +1,115 @@
+base/cmp_native_model	unsupported	printing a main of type List<&1, Cmp>
+base/f32_from_nat_wide	unsupported	F32.from_nat has no body and no runtime version
+base/f32_hypot_range	unsupported	F32.mul has no body and no runtime version
+base/f32_lerp_boundaries	unsupported	F32.neg has no body and no runtime version
+base/f32_round_zero	unsupported	F32.neg has no body and no runtime version
+base/f32_show	unsupported	F32.show has no body and no runtime version
+base/f32_to_nat_wide	unsupported	F32.neg has no body and no runtime version
+base/float_roundtrip	unsupported	F32.sub has no body and no runtime version
+base/nat_native_compare	unsupported	printing a main of type List<&1, Bool>
+base/nat_native_model	unsupported	printing a main of type List<&1, Nat>
+base/num_kit	unsupported	F32.to_u32 has no body and no runtime version
+base/read_bounds	unsupported	effect File.open
+base/u32_native_compare	unsupported	printing a main of type List<&1, Bool>
+base/u32_native_model	unsupported	printing a main of type List<&1, U32>
+base/u32_pow	unsupported	printing a main of type List<&1, U32>
+compile/array_equality_print	unsupported	printing a main of type Array<{0n == 0n : Nat}>
+compile/array_generic_cell	unsupported	printing a main of type Sigma<&1, &1, Bool, _ => U32>
+compile/closure_slab_drop	unsupported	effect IO.args
+compile/f32_literal_word	unsupported	F32.add has no body and no runtime version
+compile/f32_table_math_op	unsupported	F32.add has no body and no runtime version
+compile/family_two_indices	unsupported	effect IO.args
+compile/flat_record_suite	unsupported	U32.to_f32 has no body and no runtime version
+compile/float_accumulation	unsupported	F32.mul has no body and no runtime version
+compile/float_builtin_agreement	unsupported	F32.sub has no body and no runtime version
+compile/float_compare	unsupported	F32.mul has no body and no runtime version
+compile/float_roundtrip	unsupported	U32.to_f32 has no body and no runtime version
+compile/float_tanh	unsupported	F32.sinh has no body and no runtime version
+compile/float_trig	unsupported	F32.sin has no body and no runtime version
+compile/float_unary_math	unsupported	F32.exp has no body and no runtime version
+compile/float_unboxed_ctor	unsupported	U32.to_f32 has no body and no runtime version
+compile/generic_flat_instance	unsupported	U32.to_f32 has no body and no runtime version
+compile/join_verdict_000	unsupported	F32.mul has no body and no runtime version
+compile/join_verdict_001	unsupported	F32.to_u32 has no body and no runtime version
+compile/js_closure_captures	unsupported	effect IO.now
+compile/js_closure_def_name	unsupported	effect IO.now
+compile/js_closure_views	unsupported	F32.show has no body and no runtime version
+compile/js_def_names	unsupported	effect IO.now
+compile/match_absurd_tail	unsupported	effect keep
+compile/nofk_closure	unsupported	effect flags
+compile/proto_type_name	unsupported	printing a main of type toString
+compile/show_family_field	unsupported	printing a main of type Box<True{}>
+eval/deep_thunk_chain_pure	unsupported	printing a main of type Bool
+eval/efq_arm_value	unsupported	printing a main of type Sigma<&1, &1, @e:Empty -> Bool, _ => @e:Empty -> Bool>
+eval/eta_expand_print	unsupported	printing a main of type Nat
+eval/float_builtin_print	unsupported	printing a main of type F32
+eval/forall_type_print	unsupported	printing a main of type Type
+eval/hoas_binder_refresh	unsupported	printing a main of type U32
+eval/io_effect_tree	unsupported	printing a main of type Eff
+eval/nat_literal_roundtrip	unsupported	printing a main of type Sigma<&1, &1, Nat, _ => Pair(Nat, Pair(List<&2, Nat>, @k:Nat
+eval/neq_unfold	unsupported	printing a main of type Type
+eval/open_closure_pipe	unsupported	printing a main of type U32
+eval/partial_app_snf	unsupported	printing a main of type Trm
+eval/printer_fixpoint	unsupported	printing a main of type Eff
+eval/printer_fresh_binder_pick	unsupported	printing a main of type Nat
+eval/stuck_rewrite_print	unsupported	printing a main of type {b^1 == a^0 : U32}
+eval/stuck_split_mint	unsupported	printing a main of type Bool
+eval/toplevel_ref_print	unsupported	printing a main of type Nat
+eval/underscore_print	unsupported	printing a main of type Nat
+eval/wildcard_chain_print	unsupported	printing a main of type Nat
+reg/closure_value_owns	unsupported	effect heap.check
+reg/const_shared_layout	unsupported	printing a main of type Choice<Choice<Choice<Choice<Choice<Choice<Choice<Choice<Choi
+reg/far_import	unsupported	effect ../io/far_types:far.make
+reg/interp_arm_share	unsupported	printing a main of type Type
+reg/intr_chain_deep	unsupported	F32.show has no body and no runtime version
+reg/rwt_type_share	unsupported	printing a main of type Sigma<&1, &1, U32, _ => Pair(U32, Pair(U32, Pair(U32, Pair(U
+reg/share_tuple_global	unsupported	U32.to_f32 has no body and no runtime version
+reg/show_array_layout	unsupported	printing a main of type Sigma<&1, &1, Array<Sigma<&2, &2, Sigma<&2, &2, U32, _ => D>
+reg/show_array_layout_reverse	unsupported	printing a main of type Sigma<&1, &1, Sigma<&2, &2, Sigma<&2, &2, U32, _ => D>, _ =>
+reg/show_array_layout_sum	unsupported	printing a main of type Sigma<&1, &1, Two<U32, Two<U32, D>>, _ => Pair(Array<Two<U32
+reg/show_shared_layout	unsupported	printing a main of type Answer
+reg/wide_record_drop	unsupported	effect IO.args
+reg/wide_record_stale	unsupported	effect IO.args
+reg/wnf_deep_chain	unsupported	printing a main of type Bool
+run/array_atomic_fadd	unsupported	F32.show has no body and no runtime version
+run/array_fill_fold	unsupported	F32.add has no body and no runtime version
+run/array_get_unchecked	unsupported	F32.add has no body and no runtime version
+run/array_nested_fork	unsupported	effect IO.args
+run/array_poly_elem	unsupported	U32.to_f32 has no body and no runtime version
+run/axiom_whitelist_no_warning	unsupported	F32.add has no body and no runtime version
+run/bubble_sort_array	unsupported	U32.to_f32 has no body and no runtime version
+run/evening_program	unsupported	F32.add has no body and no runtime version
+run/f32_fixed_text	unsupported	F32.neg has no body and no runtime version
+run/f32_hypot_gpu	unsupported	F32.neg has no body and no runtime version
+run/f32_neg_const_js	unsupported	F32.neg has no body and no runtime version
+run/f32_pow_unit_base	unsupported	F32.div has no body and no runtime version
+run/f32_read_long_invalid	unsupported	F32.read has no body and no runtime version
+run/f32_read_round_once	unsupported	F32.read has no body and no runtime version
+run/f32_read_whitespace	unsupported	F32.read has no body and no runtime version
+run/flat_copy_share	unsupported	U32.to_f32 has no body and no runtime version
+run/float_arithmetic	unsupported	F32.add has no body and no runtime version
+run/float_ops	unsupported	F32.mod has no body and no runtime version
+run/float_printing	unsupported	F32.show has no body and no runtime version
+run/float_specials	unsupported	F32.div has no body and no runtime version
+run/float_text	unsupported	F32.read has no body and no runtime version
+run/float_text_roundtrip	unsupported	F32.mul has no body and no runtime version
+run/gpu_trig	unsupported	F32.add has no body and no runtime version
+run/harness_cache_compile_double	unsupported	printing a main of type Nat
+run/harness_cache_purity_grow	unsupported	printing a main of type Nat
+run/harness_cache_purity_shrink	unsupported	printing a main of type Nat
+run/harness_cache_stats_flip	unsupported	printing a main of type Cmp
+run/ids_unique	unsupported	effect IO.args
+run/js_group_args	unsupported	effect IO.now
+run/js_loop_capture	unsupported	effect IO.now
+run/js_tail_closure	unsupported	effect IO.now
+run/list_rebox_sum	unsupported	effect IO.args
+run/nat_div_native	unsupported	effect IO.args
+run/nat_mul_wide	unsupported	effect IO.args
+run/nat_overflow_wide	unsupported	effect IO.args
+run/string_contains_lent	unsupported	effect IO.args
+run/string_walk_char_widths	unsupported	printing a main of type Sigma<&1, &1, U32, _ => U32>
+run/u32_mod_operator	unsupported	F32.mod has no body and no runtime version
+run/unsafe_forward	unsupported	printing a main of type String
+run/unsafe_mark	unsupported	printing a main of type String
+run/unsafe_mutual	unsupported	printing a main of type String
+run/unsafe_tail_cycle	unsupported	effect IO.now

@@ -1,0 +1,57 @@
+# Architecture
+
+Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
+
+## Pipeline
+
+| Step | File | What it does |
+|---|---|---|
+| Load | `src/core.ts` | Runs Bend's own parser and checker, from the pinned submodule. The only file that sees Bend's types. |
+| Lower | `src/core.ts` | Turns checked terms into a small first-order IR (`src/ir.ts`). Drops types, proofs and erased arguments. |
+| Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
+| Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
+| Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. |
+
+The IR has two phases, `"raw"` and `"owned"`. Only `own` makes the second and only the second can be printed, so code without ownership decisions cannot reach the output.
+
+## Values
+
+Every value is one `u64` that describes itself. Below 2^62 it is an immediate: a number, a character, or a constructor without fields. Otherwise it is the index of a heap node.
+
+This makes dependent types and polymorphism a non-issue, since nothing at run time depends on a type. The price is that the generated Blood is not a readable, typed API.
+
+- **Constructor:** a node with a tag and its live fields.
+- **Closure:** a node whose tag is a code number and whose fields are the captures. `apply` finds the function by that number, because Blood cannot store closures.
+- **Array:** a block of 2^d cells, written in place.
+- **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it.
+
+## Memory
+
+`rt/heap.blood` is one heap of relaxed atomics, shared by all tasks, without `unsafe`. Each node counts its references. A match on the last reference frees the node at once.
+
+With `--debug`, freed memory is never reused, so any use after free stops the program, and a program that leaves nodes behind exits with status 70. The conformance tests always run in this mode.
+
+## Deep recursion
+
+Bend programs recurse as deep as their data. They run on a thread with 64 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
+
+## Native versions of Base functions
+
+`U32.add` and others have native versions in `rt/`. The comment above each one names the Bend def and a hash of its body. If a Bend update changes the body, the compiler stops until someone reviews the native version and runs `bun run hashes`.
+
+## Tests
+
+`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
+
+## Limits
+
+- Bend's proofs hold for the Bend program. This compiler and its runtime are not verified, so the guarantee does not extend to the binary.
+- Out of scope: GPU execution (`!` runs on the CPU), windows, audio, Windows, and user effects written in C or JavaScript.
+
+## Alternatives considered
+
+- **Typed Blood**, one enum per Bend type: a nicer API, but it rejects valid programs and loses Bend's cheap sharing. Sharing a node with itself 23 times took 850 MB, against 1.9 MB in Bend.
+- **Wrapping the C that Bend already emits:** not Bend compiled to Blood.
+- **One giant `match` as a state machine:** Blood compiled 500 states and failed at 700.
+
+The first [spike](spike/) that tested the idea is kept for reference.

@@ -1,0 +1,179 @@
+namespace rt
+
+const MAX_DEPTH: u64 = 31
+
+priv fn cells(m: Mem, a: u64) -> u64 {
+    let h: u64 = head(m.w.view_of(), a - NODE)
+    assert arity(h) == 0
+    1u64 << (h >> 32)
+}
+
+/// An array of 2^depth cells, each to be `put` before the array is used.
+pub fn array(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
+    if depth > MAX_DEPTH { stop(ARRAY_TOO_DEEP) }
+    take(m, mut l, depth << 32)
+}
+
+/// The cell an index names; indices wrap at the size of the array.
+priv fn cell(m: Mem, a: u64, i: u64) -> u64 { a - NODE + 1 + (i & (cells(m, a) - 1)) }
+
+pub fn pair(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
+    let p: u64 = alloc(m, mut l, 0, 2)
+    put(m, p, 0, a)
+    put(m, p, 1, b)
+    p
+}
+
+// Two tasks may hold the same array through Array.fork, so a write exchanges
+// the cell: each old value then has exactly one owner.
+priv fn exchange(m: Mem, at: u64, v: u64) -> u64 {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    ws[at].swap(v, .AcqRel)
+}
+
+// bend Array.new 3c37b86e
+pub fn array_new(m: Mem, mut l: Lane, depth: u64, v: u64) -> u64 needs { Sys } {
+    let a: u64 = array(m, mut l, depth)
+    let n: u64 = 1u64 << depth
+    if is_node(v) && n > MAX_REFS { stop(TOO_MANY_COPIES) }
+    keep(m, v, n - 1)
+    for i in 0..n { put(m, a, i, v) }
+    a
+}
+
+// bend Array.size 2f57cb79
+pub fn array_size(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { pair(m, mut l, a, cells(m, a) & LOW) }
+
+// bend Array.get bee1d1d1
+pub fn array_get(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
+    let v: u64 = read(m.w.view_of(), cell(m, a, i))
+    keep(m, v, 1)
+    pair(m, mut l, a, v)
+}
+
+// bend Array.swap b588feb4
+pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    let old: u64 = exchange(m, cell(m, a, i), v)
+    pair(m, mut l, a, old)
+}
+
+// bend Array.set 834cbd81
+pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
+    let old: u64 = exchange(m, cell(m, a, i), v)
+    sink(m, mut l, old)
+    a
+}
+
+/// Copies n cells of a from cell `from` into b at `to`.
+priv fn copy(m: Mem, a: u64, from: u64, b: u64, to: u64, n: u64) needs { Sys } {
+    for i in 0..n {
+        let v: u64 = field(m, a, from + i)
+        keep(m, v, 1)
+        put(m, b, to + i, v)
+    }
+}
+
+// bend Array.clone da41248c
+pub fn array_clone(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
+    let n: u64 = cells(m, a)
+    let b: u64 = array(m, mut l, tag(m, a))
+    copy(m, a, 0, b, 0, n)
+    pair(m, mut l, a, b)
+}
+
+/// ANode{a, b}: one array holding the cells of both.
+pub fn array_join(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
+    let n: u64 = cells(m, a)
+    assert cells(m, b) == n
+    let c: u64 = array(m, mut l, tag(m, a) + 1)
+    copy(m, a, 0, c, 0, n)
+    copy(m, b, 0, c, n, n)
+    sink(m, mut l, a)
+    sink(m, mut l, b)
+    c
+}
+
+pub fn array_is_leaf(m: Mem, a: u64) -> bool { cells(m, a) == 1 }
+
+/// A copy of the lower (0) or upper (1) half of a, which stays owned.
+pub fn array_half(m: Mem, mut l: Lane, a: u64, upper: u64) -> u64 needs { Sys } {
+    let n: u64 = cells(m, a) / 2
+    let b: u64 = array(m, mut l, tag(m, a) - 1)
+    copy(m, a, upper * n, b, 0, n)
+    b
+}
+
+pub fn array_peek(m: Mem, a: u64, i: u64) -> u64 {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    ws[cell(m, a, i)].load(.Acquire)
+}
+
+/// Stores v if the cell holds `old`. Answers what the cell held.
+pub fn array_cas(m: Mem, a: u64, i: u64, old: u64, v: u64) -> u64 {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    ws[cell(m, a, i)].compare_exchange(old, v, .AcqRel, .Acquire).0
+}
+
+// bend Array.get_unchecked 4c9ec4d4
+pub fn array_get_unchecked(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } { array_get(m, mut l, a, i) }
+// bend Array.atomic.add 8532ba8e
+pub fn array_atomic_add(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, (old + v) & MASK) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.min 8532ba8e
+pub fn array_atomic_min(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, if old < v { old } else { v }) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.max 8532ba8e
+pub fn array_atomic_max(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, if old > v { old } else { v }) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.exch 8532ba8e
+pub fn array_atomic_exch(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, v) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.and 8532ba8e
+pub fn array_atomic_and(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, old & v) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.or 8532ba8e
+pub fn array_atomic_or(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, old | v) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.xor 8532ba8e
+pub fn array_atomic_xor(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, old ^ v) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.fadd 7476e1fd
+pub fn array_atomic_fadd(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
+    loop {
+        let old: u64 = array_peek(m, a, i)
+        if array_cas(m, a, i, old, (std.f32.from_bits(old.to_u32()) + std.f32.from_bits(v.to_u32())).to_bits().to_u64()) == old { return pair(m, mut l, a, old) }
+    }
+}
+// bend Array.atomic.cas ac1b4d45
+pub fn array_atomic_cas(m: Mem, mut l: Lane, a: u64, i: u64, x: u64, v: u64) -> u64 needs { Sys } {
+    let old: u64 = array_cas(m, a, i, x, v)
+    pair(m, mut l, a, old)
+}

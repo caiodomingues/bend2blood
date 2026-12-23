@@ -1,0 +1,25 @@
+namespace rt
+
+pub const OUT_OF_MEMORY: [u8] = b"out of memory"
+pub const NAT_OVERFLOW: [u8] = b"a Nat past the largest immediate 2^48-1"
+pub const ARRAY_TOO_DEEP: [u8] = b"an array past the deepest block class 31 (depth + log2 words per cell)"
+pub const TOO_MANY_COPIES: [u8] = b"a value has more than 2^24-1 live copies: keep fewer alive at once, or build it again for some of them (each build counts its own copies)"
+
+/// What a program may do besides compute: any step can run out of memory.
+pub shareable extern service Sys {
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write";
+    fn exit(code: i32) = "_exit";
+}
+
+/// Ends the program with Bend's message format and status.
+pub fn stop(message: [u8]) needs { Sys } {
+    let _ = Sys.write(2, b"bend: ")
+    let _ = Sys.write(2, message)
+    let _ = Sys.write(2, b"\n")
+    Sys.exit(1)
+}
+
+/// Ends the program at once. Nothing is freed: the system does it faster.
+pub fn quit(status: u8) needs { Sys } {
+    Sys.exit(status.to_i32())
+}

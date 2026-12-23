@@ -1,0 +1,59 @@
+namespace rt
+
+priv fn list_of(m: Mem, mut l: Lane, v: u64) -> u64 needs { Sys } {
+    let n: u64 = alloc(m, mut l, 0, 1)
+    put(m, n, 0, v)
+    n
+}
+
+test "an array owns its cells" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true)
+        let l = open()
+        let x1: u64 = list_of(m, mut l, 7)
+        let a: u64 = array_new(m, mut l, 3, x1)
+        let x2: u64 = list_of(m, mut l, 8)
+        a = array_set(m, mut l, a, 9, x2)
+        assert field(m, array_peek(m, a, 1), 0) == 8
+        assert field(m, array_peek(m, a, 0), 0) == 7
+        let got: u64 = array_get(m, mut l, a, 1)
+        assert field(m, field(m, got, 1), 0) == 8
+        sink(m, mut l, got)
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}
+
+test "a clone does not see later writes" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true)
+        let l = open()
+        let x3: u64 = array_new(m, mut l, 2, 5)
+        let both: u64 = array_clone(m, mut l, x3)
+        let a: u64 = array_set(m, mut l, field(m, both, 0), 0, 6)
+        assert array_peek(m, a, 0) == 6
+        assert array_peek(m, field(m, both, 1), 0) == 5
+        sink(m, mut l, both)
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}
+
+test "halves of a joined array are its parts" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true)
+        let l = open()
+        let x4: u64 = list_of(m, mut l, 1)
+        let low: u64 = array_new(m, mut l, 9, x4)
+        let x5: u64 = list_of(m, mut l, 2)
+        let high: u64 = array_new(m, mut l, 9, x5)
+        let a: u64 = array_join(m, mut l, low, high)
+        assert tag(m, a) == 10
+        let h: u64 = array_half(m, mut l, a, 1)
+        sink(m, mut l, a)
+        assert field(m, array_peek(m, h, 511), 0) == 2
+        sink(m, mut l, h)
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}

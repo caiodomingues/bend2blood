@@ -1,0 +1,23 @@
+{
+  "name": "bend2blood",
+  "version": "0.1.0",
+  "description": "A compiler from Bend 2 to Blood source code",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "bend2blood": "src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "bun test/typecheck.ts",
+    "lint": "oxlint src test",
+    "rt": "cd rt && blood check && blood lint && blood test --all-reaching --engine native",
+    "conform": "bun test/conform.ts",
+    "hashes": "bun src/hashes.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.0",
+    "oxlint": "^1.99.0",
+    "typescript": "5.9.3"
+  }
+}

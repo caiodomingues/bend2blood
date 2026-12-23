@@ -1,20 +1,20 @@
 namespace rt
 
-priv fn pair(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 {
+priv fn duo(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
     let n: u64 = alloc(m, mut l, 1, 2)
     put(m, n, 0, a)
     put(m, n, 1, b)
     n
 }
 
-priv fn build(m: Mem, mut l: Lane, depth: u64) -> u64 {
+priv fn build(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
     if depth == 0 { return 1 }
     let a: u64 = build(m, mut l, depth - 1)
     let b: u64 = build(m, mut l, depth - 1)
-    pair(m, mut l, a, b)
+    duo(m, mut l, a, b)
 }
 
-priv fn total(m: Mem, mut l: Lane, w: u64) -> u64 {
+priv fn total(m: Mem, mut l: Lane, w: u64) -> u64 needs { Sys } {
     if !is_node(w) { return w }
     let a: u64 = field(m, w, 0)
     let b: u64 = field(m, w, 1)
@@ -24,63 +24,71 @@ priv fn total(m: Mem, mut l: Lane, w: u64) -> u64 {
 }
 
 test "matching a unique node frees it for the next allocation" {
-    let m = Mem.new(CHUNK, false)
-    let l = open()
-    for _ in 0..10000u64 {
-        let n: u64 = pair(m, mut l, 3, 4)
-        assert total(m, mut l, n) == 7
+    provide { Sys } {
+        let m = Mem.new(CHUNK, false)
+        let l = open()
+        for _ in 0..10000u64 {
+            let n: u64 = duo(m, mut l, 3, 4)
+            assert total(m, mut l, n) == 7
+        }
+        close(m, mut l)
+        assert m.live() == 0
     }
-    close(m, mut l)
-    assert m.live() == 0
 }
 
 test "a shared node outlives its first match" {
-    let m = Mem.new(CHUNK, true)
-    let l = open()
-    let t: u64 = build(m, mut l, 4)
-    keep(m, t, 2)
-    assert total(m, mut l, t) == 16
-    assert total(m, mut l, t) == 16
-    close(m, mut l)
-    assert m.live() == 15
-    assert total(m, mut l, t) == 16
-    close(m, mut l)
-    assert m.live() == 0
+    provide { Sys } {
+        let m = Mem.new(CHUNK, true)
+        let l = open()
+        let t: u64 = build(m, mut l, 4)
+        keep(m, t, 2)
+        assert total(m, mut l, t) == 16
+        assert total(m, mut l, t) == 16
+        close(m, mut l)
+        assert m.live() == 15
+        assert total(m, mut l, t) == 16
+        close(m, mut l)
+        assert m.live() == 0
+    }
 }
 
 test "a node shared with itself stays one node" {
-    let m = Mem.new(CHUNK, true)
-    let l = open()
-    let t: u64 = pair(m, mut l, 1, 1)
-    for _ in 0..19u64 {
-        keep(m, t, 1)
-        t = pair(m, mut l, t, t)
+    provide { Sys } {
+        let m = Mem.new(CHUNK, true)
+        let l = open()
+        let t: u64 = duo(m, mut l, 1, 1)
+        for _ in 0..19u64 {
+            keep(m, t, 1)
+            t = duo(m, mut l, t, t)
+        }
+        close(m, mut l)
+        assert m.live() == 20
+        sink(m, mut l, t)
+        close(m, mut l)
+        assert m.live() == 0
     }
-    close(m, mut l)
-    assert m.live() == 20
-    sink(m, mut l, t)
-    close(m, mut l)
-    assert m.live() == 0
 }
 
 test "dropping a list of a million cells needs no native stack" {
-    let m = Mem.new(CHUNK * 1000, false)
-    let l = open()
-    let t: u64 = 0
-    for i in 0..1000000u64 { t = pair(m, mut l, i, t) }
-    sink(m, mut l, t)
-    close(m, mut l)
-    assert m.live() == 0
+    provide { Sys } {
+        let m = Mem.new(CHUNK * 1000, false)
+        let l = open()
+        let t: u64 = 0
+        for i in 0..1000000u64 { t = duo(m, mut l, i, t) }
+        sink(m, mut l, t)
+        close(m, mut l)
+        assert m.live() == 0
+    }
 }
 
-priv fn build_task(m: Mem, depth: u64) -> u64 {
+priv fn build_task(m: Mem, depth: u64) -> u64 needs { Sys } {
     let l = open()
     let t: u64 = build(m, mut l, depth)
     close(m, mut l)
     t
 }
 
-priv fn total_task(m: Mem, w: u64) -> u64 {
+priv fn total_task(m: Mem, w: u64) -> u64 needs { Sys } {
     let l = open()
     let t: u64 = total(m, mut l, w)
     close(m, mut l)
@@ -88,21 +96,23 @@ priv fn total_task(m: Mem, w: u64) -> u64 {
 }
 
 test "tasks exchange trees and reuse each other's memory" {
-    // one round needs about 24 chunks, so 40 rounds fit only with reuse
-    let m = Mem.new(CHUNK * 60, false)
-    let l = open()
-    provide { std.tasks.PoolTasks } {
-        for _ in 0..40u64 {
-            let (a, b) = all { build_task(m, 14), build_task(m, 14) }
-            let t: u64 = pair(m, mut l, a, b)
-            keep(m, t, 1)
-            let (x, y) = all { total_task(m, t), total_task(m, t) }
-            assert x == 32768
-            assert y == 32768
+    provide { Sys } {
+        // one round needs about 24 chunks, so 40 rounds fit only with reuse
+        let m = Mem.new(CHUNK * 60, false)
+        let l = open()
+        provide { std.tasks.PoolTasks } {
+            for _ in 0..40u64 {
+                let (a, b) = all { build_task(m, 14), build_task(m, 14) }
+                let t: u64 = duo(m, mut l, a, b)
+                keep(m, t, 1)
+                let (x, y) = all { total_task(m, t), total_task(m, t) }
+                assert x == 32768
+                assert y == 32768
+            }
         }
+        close(m, mut l)
+        assert m.live() == 0
     }
-    close(m, mut l)
-    assert m.live() == 0
 }
 
 // A std.Tape property test cannot reach atomics, so the seeds are a plain loop.
@@ -114,10 +124,12 @@ priv fn pick(mut state: u64, n: u64) -> u64 {
 }
 
 test "random sharing keeps every value and leaks nothing" {
-    for seed in 1..2000u64 { check_sharing(seed)? }
+    provide { Sys } {
+        for seed in 1..2000u64 { check_sharing(seed)? }
+    }
 }
 
-priv fn check_sharing(seed: u64) fails { NotFound } {
+priv fn check_sharing(seed: u64) needs { Sys } fails { NotFound } {
     let state: u64 = seed
     let m = Mem.new(CHUNK * 8, true)
     let l = open()
@@ -127,7 +139,7 @@ priv fn check_sharing(seed: u64) fails { NotFound } {
         let k: u64 = pick(mut state, 4)
         if words.len() < 2 || k == 0 {
             let v: u64 = pick(mut state, 9)
-            words.push(pair(m, mut l, v, 1))
+            words.push(duo(m, mut l, v, 1))
             sums.push(v + 1)
             continue
         }
@@ -137,7 +149,7 @@ priv fn check_sharing(seed: u64) fails { NotFound } {
         if k == 1 {
             if s > 500 { continue }
             keep(m, w, 2)
-            words.push(pair(m, mut l, w, w))
+            words.push(duo(m, mut l, w, w))
             sums.push(s + s)
         } else {
             let _ = words.swap_remove(i)?
@@ -151,32 +163,38 @@ priv fn check_sharing(seed: u64) fails { NotFound } {
 }
 
 test "a missing sink shows up as a live node" {
-    let m = Mem.new(CHUNK, false)
-    let l = open()
-    let _ = pair(m, mut l, 1, 2)
-    close(m, mut l)
-    assert m.live() == 1
+    provide { Sys } {
+        let m = Mem.new(CHUNK, false)
+        let l = open()
+        let _ = duo(m, mut l, 1, 2)
+        close(m, mut l)
+        assert m.live() == 1
+    }
 }
 
 test "thousands of small tasks leave no memory behind" {
-    let m = Mem.new(CHUNK * 8, false)
-    provide { std.tasks.PoolTasks } {
-        for _ in 0..3000u64 {
-            let (a, b) = all { build_task(m, 3), build_task(m, 3) }
-            let (x, y) = all { total_task(m, a), total_task(m, b) }
-            assert x + y == 16
+    provide { Sys } {
+        let m = Mem.new(CHUNK * 8, false)
+        provide { std.tasks.PoolTasks } {
+            for _ in 0..3000u64 {
+                let (a, b) = all { build_task(m, 3), build_task(m, 3) }
+                let (x, y) = all { total_task(m, a), total_task(m, b) }
+                assert x + y == 16
+            }
         }
+        assert m.live() == 0
     }
-    assert m.live() == 0
 }
 
 test "a closed lane gives back the rest of its chunk" {
-    let m = Mem.new(CHUNK * 2, false)
-    let t: u64 = 0
-    for i in 0..1000u64 {
-        let l = open()
-        t = pair(m, mut l, i, t)
-        close(m, mut l)
+    provide { Sys } {
+        let m = Mem.new(CHUNK * 2, false)
+        let t: u64 = 0
+        for i in 0..1000u64 {
+            let l = open()
+            t = duo(m, mut l, i, t)
+            close(m, mut l)
+        }
+        assert m.live() == 1000
     }
-    assert m.live() == 1000
 }
