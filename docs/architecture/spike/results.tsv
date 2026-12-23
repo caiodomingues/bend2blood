@@ -1,0 +1,481 @@
+SKIP	base_bytes_ops	checker-only
+UNSUP	base_cmp_native_model	UNSUPPORTED main type ADT List
+UNSUP	base_f32_from_nat_wide	UNSUPPORTED unfilled law F32.from_nat
+UNSUP	base_f32_hypot_range	UNSUPPORTED unfilled law F32.mul
+UNSUP	base_f32_lerp_boundaries	UNSUPPORTED unfilled law F32.neg
+UNSUP	base_f32_round_zero	UNSUPPORTED unfilled law F32.neg
+UNSUP	base_f32_show	UNSUPPORTED unfilled law F32.show
+UNSUP	base_f32_to_nat_wide	UNSUPPORTED unfilled law F32.neg
+UNSUP	base_float_roundtrip	UNSUPPORTED unfilled law F32.sub
+SKIP	base_heap_queue_deque	checker-only
+SKIP	base_json	checker-only
+PASS	base_list_fold
+PASS	base_list_kit
+PASS	base_list_ops
+PASS	base_list_search_head
+PASS	base_list_search_short_circuit
+PASS	base_list_slice
+PASS	base_list_sort
+PASS	base_map_get_cursor
+UNSUP	base_map_leaf_eq	UNSUPPORTED ctl char
+PASS	base_map_ops
+PASS	base_map_prefix_keys
+UNSUP	base_map_set_array_kit	UNSUPPORTED match on Array
+PASS	base_maybe_result_kit
+BUILDFAIL	base_nat_divmod_zero	[check] rejected invalid_operator: integer division by zero (`/ 0` always traps; use a non-zero divisor, or `.checked_div(...)` for dynamic divisors) (app.f1) at main.blood:95:72 (expr 11)
+DIFF	base_nat_min_max	rc=139 got=0~0~ want=0~0~ blood crash: SIGSEGV (signal 11) addr=0x16c937ff0 (possible stack overflow)
+UNSUP	base_nat_native_compare	UNSUPPORTED main type ADT List
+UNSUP	base_nat_native_model	UNSUPPORTED main type ADT List
+PASS	base_nat_ops
+UNSUP	base_num_kit	UNSUPPORTED unfilled law F32.to_u32
+SKIP	base_parser	checker-only
+PASS	base_rand
+UNSUP	base_read_bounds	UNSUPPORTED effect File.open
+PASS	base_result_maybe
+PASS	base_show_read
+PASS	base_string_contains
+PASS	base_string_ends_with
+PASS	base_string_eq
+PASS	base_string_kit
+PASS	base_string_ops
+PASS	base_string_order
+PASS	base_string_starts_with
+PASS	base_sugar_ops
+PASS	base_text_ops
+PASS	base_u32_divmod
+BUILDFAIL	base_u32_divmod_zero	[check] rejected invalid_operator: integer division by zero (`/ 0` always traps; use a non-zero divisor, or `.checked_div(...)` for dynamic divisors) (app.f1) at main.blood:95:41 (expr 6)
+UNSUP	base_u32_native_compare	UNSUPPORTED main type ADT List
+UNSUP	base_u32_native_model	UNSUPPORTED main type ADT List
+UNSUP	base_u32_pow	UNSUPPORTED main type ADT List
+PASS	compile_alias_def
+PASS	compile_array_dynamic_closure
+UNSUP	compile_array_equality	UNSUPPORTED match on Array
+UNSUP	compile_array_equality_print	UNSUPPORTED main type ADT Array
+UNSUP	compile_array_generic_cell	UNSUPPORTED main type ADT Sigma
+PASS	compile_array_large_literal
+PASS	compile_array_literal_gaps
+UNSUP	compile_array_nodeless_default	UNSUPPORTED array ctor ANode
+SKIP	compile_array_oob_access	checker-only
+SKIP	compile_array_padding_slots	checker-only
+UNSUP	compile_array_single_slot	UNSUPPORTED array ctor ALeaf
+UNSUP	compile_array_static_default	UNSUPPORTED array ctor ANode
+UNSUP	compile_array_swap_header	UNSUPPORTED array ctor ALeaf
+SKIP	compile_array_unboxed_default	checker-only
+SKIP	compile_axiom_runtime	checker-only
+PASS	compile_bang_intrinsic_closure
+PASS	compile_bare_ref_value
+PASS	compile_boxed_ctor_reuse
+PASS	compile_closure_cps
+PASS	compile_closure_dynamic_apply
+PASS	compile_closure_linear_hof
+PASS	compile_closure_match_lambda
+PASS	compile_closure_partial_app
+PASS	compile_closure_record_shared
+UNSUP	compile_closure_slab_drop	UNSUPPORTED effect IO.args
+PASS	compile_closure_tainted_dispatch
+PASS	compile_ctor_dedup_grow
+PASS	compile_ctor_name_collision
+SKIP	compile_ctor_tag_dispatch_000	checker-only
+SKIP	compile_ctor_tag_dispatch_001	checker-only
+PASS	compile_dead_code_prune
+PASS	compile_default_rebind_000
+PASS	compile_default_rebind_001
+PASS	compile_dollar_name_sanitize
+PASS	compile_erased_apply
+PASS	compile_erased_argument
+PASS	compile_erased_eta_body
+PASS	compile_erased_partial_closure
+PASS	compile_erased_recursive_arg
+SKIP	compile_erasure_dead_param	checker-only
+PASS	compile_erasure_match_arm
+PASS	compile_erasure_through_binder
+PASS	compile_eta_closure_body
+PASS	compile_eta_ctor_arm
+PASS	compile_eta_default_arm
+UNSUP	compile_f32_literal_word	UNSUPPORTED unfilled law F32.add
+UNSUP	compile_f32_table_math_op	UNSUPPORTED unfilled law F32.add
+PASS	compile_f32_table_nan_bits
+PASS	compile_f32_word_boxed_default
+PASS	compile_family_cyclic_layout
+PASS	compile_family_cyclic_two
+UNSUP	compile_family_two_indices	UNSUPPORTED effect IO.args
+PASS	compile_flat_ctor_args
+UNSUP	compile_flat_record_suite	UNSUPPORTED unfilled law U32.to_f32
+UNSUP	compile_float_accumulation	UNSUPPORTED unfilled law F32.mul
+UNSUP	compile_float_builtin_agreement	UNSUPPORTED unfilled law F32.sub
+UNSUP	compile_float_compare	UNSUPPORTED unfilled law F32.mul
+UNSUP	compile_float_roundtrip	UNSUPPORTED unfilled law U32.to_f32
+UNSUP	compile_float_tanh	UNSUPPORTED unfilled law F32.sinh
+UNSUP	compile_float_trig	UNSUPPORTED unfilled law F32.sin
+UNSUP	compile_float_unary_math	UNSUPPORTED unfilled law F32.exp
+UNSUP	compile_float_unboxed_ctor	UNSUPPORTED array ctor ANode
+PASS	compile_fold_fuel_loop
+UNSUP	compile_fork_array_capture	UNSUPPORTED array ctor ANode
+PASS	compile_fork_closure_capture
+PASS	compile_fork_closure_stress
+PASS	compile_fork_ctor_build
+PASS	compile_fork_erased_last
+PASS	compile_fork_leaf_budget
+PASS	compile_fork_leaf_handoff
+PASS	compile_fork_operand
+PASS	compile_fork_spine_unroll
+PASS	compile_fork_width
+UNSUP	compile_generic_flat_instance	UNSUPPORTED unfilled law U32.to_f32
+PASS	compile_gpu_mark_closure
+PASS	compile_gpu_mark_inert
+PASS	compile_gpu_reach
+PASS	compile_gpu_reach_apply
+PASS	compile_gpu_reach_closure_box
+PASS	compile_gpu_reach_closure_chain
+PASS	compile_gpu_reach_closure_deep
+PASS	compile_gpu_reach_closure_far
+PASS	compile_gpu_reach_closure_grow
+PASS	compile_gpu_reach_closure_indexed
+PASS	compile_gpu_reach_closure_instances
+PASS	compile_gpu_reach_closure_list
+PASS	compile_gpu_reach_closure_mutual
+PASS	compile_gpu_reach_closure_name_key
+PASS	compile_gpu_reach_closure_nested
+PASS	compile_gpu_reach_closure_pair
+PASS	compile_gpu_reach_closure_typed
+PASS	compile_gpu_reach_closure_wrap
+PASS	compile_gpu_reach_closure_wrapped
+PASS	compile_gpu_reach_plain
+PASS	compile_import_name_sanitize
+UNSUP	compile_join_verdict_000	UNSUPPORTED unfilled law F32.mul
+UNSUP	compile_join_verdict_001	UNSUPPORTED unfilled law F32.to_u32
+UNSUP	compile_js_closure_captures	UNSUPPORTED effect IO.now
+UNSUP	compile_js_closure_def_name	UNSUPPORTED effect IO.now
+UNSUP	compile_js_closure_views	UNSUPPORTED unfilled law F32.show
+UNSUP	compile_js_def_names	UNSUPPORTED effect IO.now
+PASS	compile_let_headed_app
+PASS	compile_literal_patterns
+PASS	compile_literal_reads
+PASS	compile_local_name_livelock
+PASS	compile_loop_peel_countdown
+PASS	compile_loop_record_unpack_000
+PASS	compile_loop_record_unpack_001
+PASS	compile_mach_scan_sibling
+UNSUP	compile_match_absurd_tail	UNSUPPORTED effect keep
+PASS	compile_match_default
+PASS	compile_match_full_default
+BUILDFAIL	compile_nat_pattern_deep	[load] rejected syntax_error: expression nesting exceeds maximum parser depth (main.blood) at main.blood:334:4
+PASS	compile_nat_table_months
+PASS	compile_nested_literal_pattern
+PASS	compile_nested_pattern
+PASS	compile_nested_split_aux
+PASS	compile_no_default_arm
+PASS	compile_nodeless_dup_drop
+UNSUP	compile_nofk_closure	UNSUPPORTED effect flags
+PASS	compile_once_box_return
+PASS	compile_over_application
+PASS	compile_overuse_clone_site
+UNSUP	compile_proto_type_name	UNSUPPORTED main type ADT toString
+PASS	compile_record_deep_boxed
+PASS	compile_record_wide_boxed_params
+PASS	compile_record_wide_node
+PASS	compile_select_ternary_word
+UNSUP	compile_set_headed_app	UNSUPPORTED array ctor ALeaf
+PASS	compile_shared_match_ctor
+PASS	compile_shared_match_word
+PASS	compile_shared_pattern_reuse
+PASS	compile_shared_tree_copies
+UNSUP	compile_show_family_field	UNSUPPORTED main type ADT Box
+SKIP	compile_slab_drop_recycle	checker-only
+SKIP	compile_slab_lazy_alloc	checker-only
+SKIP	compile_slab_sparse_default	checker-only
+PASS	compile_spin_machine
+PASS	compile_split_aux_halt
+BUILDFAIL	compile_string_match_sparse	[load] rejected syntax_error: expression nesting exceeds maximum parser depth (main.blood) at main.blood:526:8
+PASS	compile_tail_pin
+PASS	compile_tainted_zero_arg
+PASS	compile_u32_literal_word
+PASS	compile_u32_table_bitvar
+PASS	compile_u32_table_popcount
+PASS	compile_u32_to_nat_widen
+PASS	compile_uint_literal_suffix
+PASS	compile_vector_boxed_default
+PASS	compile_word_boxed_default
+PASS	compile_word_boxed_sequence
+PASS	compile_word_contraction_dup
+PASS	compile_word_match_cover_fields
+PASS	compile_word_match_cover_key
+SKIP	eval_array_packed_default	checker-only
+PASS	eval_array_set_old
+PASS	eval_array_set_wildcard
+SKIP	eval_bag_ops	checker-only
+PASS	eval_bit_adder
+SKIP	eval_bytes_roundtrip	checker-only
+PASS	eval_char_literal
+PASS	eval_deep_list_print
+PASS	eval_deep_thunk_chain
+UNSUP	eval_deep_thunk_chain_pure	UNSUPPORTED main type ADT Bool
+PASS	eval_do_notation_nested
+PASS	eval_do_notation_qualified
+PASS	eval_do_notation_result
+PASS	eval_do_notation_tail
+UNSUP	eval_efq_arm_value	UNSUPPORTED main type ADT Sigma
+PASS	eval_either_suite
+UNSUP	eval_eta_expand_print	UNSUPPORTED main type ADT Nat
+UNSUP	eval_float_builtin_print	UNSUPPORTED unfilled law F32.sqrt
+UNSUP	eval_forall_type_print	UNSUPPORTED main type Typ 
+DIFF	eval_hoas_binder_refresh	rc=0 got=~ want=x => x => x~ 
+UNSUP	eval_io_effect_tree	UNSUPPORTED main type ADT Eff
+SKIP	eval_list_reverse_sort	checker-only
+PASS	eval_maybe_ops
+UNSUP	eval_nat_literal_roundtrip	UNSUPPORTED main type ADT Sigma
+UNSUP	eval_neq_unfold	UNSUPPORTED main type Typ 
+PASS	eval_open_closure
+UNSUP	eval_open_closure_pipe	UNSUPPORTED main type ADT U32
+UNSUP	eval_partial_app_snf	UNSUPPORTED main type ADT Trm
+UNSUP	eval_printer_fixpoint	UNSUPPORTED main type ADT Eff
+PASS	eval_printer_fresh_binder
+UNSUP	eval_printer_fresh_binder_pick	UNSUPPORTED main type ADT Nat
+PASS	eval_string_escape
+PASS	eval_string_roundtrip
+UNSUP	eval_stuck_rewrite_print	UNSUPPORTED main type Eql 
+UNSUP	eval_stuck_split_mint	UNSUPPORTED main type ADT Bool
+UNSUP	eval_toplevel_ref_print	UNSUPPORTED main type ADT Nat
+PASS	eval_tuple_suite
+UNSUP	eval_underscore_print	UNSUPPORTED main type ADT Nat
+DIFF	eval_wildcard_chain_print	rc=101 got=exit 101~ want=_ => _ => 5n~ blood trap: bounds_check in app:app.tag at main.blood:4: index 5 out of bounds for len 3
+SKIP	eval_wildcard_no_reference	checker-only
+PASS	reg_arity_wall
+PASS	reg_arm_self_erased_lam
+UNSUP	reg_array_borrow_generic	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_borrow_generic_sum	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_clone_boxed	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_clone_runs	UNSUPPORTED match on Array
+UNSUP	reg_array_copy_pair	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_function_element	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_half_loop	UNSUPPORTED match on Array
+UNSUP	reg_array_heap_element	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_keep_cow	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_nested	UNSUPPORTED array ctor ANode
+UNSUP	reg_array_node_loop	UNSUPPORTED array ctor ALeaf
+SKIP	reg_array_open_element	checker-only
+SKIP	reg_array_open_element_family	checker-only
+SKIP	reg_array_open_element_import	checker-only
+SKIP	reg_body_local_match	checker-only
+PASS	reg_borrow_box_field
+PASS	reg_borrow_field_request
+PASS	reg_borrow_fork_hold
+PASS	reg_borrow_let_reads
+PASS	reg_borrow_loop
+PASS	reg_borrow_nested_call
+PASS	reg_borrow_nested_flat
+PASS	reg_borrow_owned_reads
+PASS	reg_borrow_request
+PASS	reg_borrow_spin_sink
+PASS	reg_borrow_two_readers
+PASS	reg_brw_arrays
+UNSUP	reg_brw_audit2_array_field	UNSUPPORTED array ctor ALeaf
+UNSUP	reg_brw_audit2_array_match	UNSUPPORTED array ctor ALeaf
+PASS	reg_brw_audit2_box_generic
+PASS	reg_brw_audit2_fold_jump
+PASS	reg_brw_audit2_fresh_box_root
+PASS	reg_brw_audit2_mixed_hold
+PASS	reg_brw_audit2_mixed_twins
+PASS	reg_brw_audit2_twins_consume
+PASS	reg_brw_audit2_unbox_generic
+UNSUP	reg_brw_audit3_dependent_array	UNSUPPORTED array ctor ALeaf
+PASS	reg_brw_audit3_twin_owner
+PASS	reg_brw_audit_box_temp
+PASS	reg_brw_audit_fork_flip
+PASS	reg_brw_audit_mixed_flat
+PASS	reg_brw_audit_twins
+PASS	reg_brw_audit_unbox_root
+PASS	reg_brw_audit_unfold_zero
+PASS	reg_brw_closure_capture
+PASS	reg_brw_field_store
+PASS	reg_brw_flat_layout
+PASS	reg_brw_fork_cross
+PASS	reg_brw_fork_dead
+PASS	reg_brw_fork_push
+PASS	reg_brw_mixed_args
+PASS	reg_brw_mixed_word_slot
+PASS	reg_brw_native_consume
+PASS	reg_brw_readers
+PASS	reg_brw_shared_fields
+PASS	reg_brw_sibling_unused
+PASS	reg_brw_spin_lent
+PASS	reg_brw_tail_reader
+PASS	reg_brw_twins
+PASS	reg_brw_unfold_retain
+PASS	reg_brw_zero_box
+PASS	reg_clo_packed_arg
+PASS	reg_closure_capture_once
+PASS	reg_closure_keep_generic
+UNSUP	reg_closure_value_owns	UNSUPPORTED effect heap.check
+UNSUP	reg_const_shared_layout	UNSUPPORTED main type ADT Choice
+PASS	reg_cop_let_descent_escape
+PASS	reg_dead_fork_binding
+PASS	reg_dead_param_fork
+PASS	reg_erased_arrow_apps
+PASS	reg_erased_call_cut
+PASS	reg_erased_field_call
+SKIP	reg_erased_local_match	checker-only
+PASS	reg_expr_let_erased_lam
+UNSUP	reg_far_import	UNSUPPORTED effect ../io/far_types:far.make
+PASS	reg_fork_spin_hold
+PASS	reg_fork_spin_lent
+PASS	reg_fork_spin_owner
+SKIP	reg_framed_cell_capture	checker-only
+PASS	reg_framed_cell_dep
+SKIP	reg_import_head	checker-only
+UNSUP	reg_interp_arm_share	UNSUPPORTED main type Typ 
+PASS	reg_interp_field_share
+UNSUP	reg_intr_chain_deep	UNSUPPORTED unfilled law F32.show
+PASS	reg_intrinsic_arg_layout
+PASS	reg_intrinsic_nullary_arg
+PASS	reg_match_pointfree
+PASS	reg_match_value_literal_arm
+BUILDFAIL	reg_nat_chain	[load] rejected syntax_error: nesting exceeds maximum resolve depth (main.blood) at main.blood:235:16
+PASS	reg_nat_default
+BUILDFAIL	reg_nat_table	[load] rejected syntax_error: nesting exceeds maximum resolve depth (main.blood) at main.blood:223:16
+PASS	reg_native_erased_layout
+UNSUP	reg_parts_owned_pair	UNSUPPORTED array ctor ANode
+PASS	reg_record_single_field
+PASS	reg_refold_reentry
+PASS	reg_rwt_carb_binders
+UNSUP	reg_rwt_type_share	UNSUPPORTED main type ADT Sigma
+UNSUP	reg_seal_clone_heat	UNSUPPORTED array ctor ALeaf
+PASS	reg_seal_var_scope
+UNSUP	reg_share_tuple_global	UNSUPPORTED array ctor ANode
+UNSUP	reg_show_array_layout	UNSUPPORTED main type ADT Sigma
+UNSUP	reg_show_array_layout_reverse	UNSUPPORTED main type ADT Sigma
+UNSUP	reg_show_array_layout_sum	UNSUPPORTED main type ADT Sigma
+UNSUP	reg_show_shared_layout	UNSUPPORTED main type ADT Answer
+UNSUP	reg_spin_array_hold	UNSUPPORTED unfilled law Array.atomic.add
+PASS	reg_spin_lent_sink
+PASS	reg_spin_refs_dead_seg
+PASS	reg_static_lent_literal
+PASS	reg_static_shared_cell
+PASS	reg_u32_literal_word_field
+PASS	reg_u32_structural_view
+PASS	reg_unfold_arg_type
+PASS	reg_unfold_poly_hot
+UNSUP	reg_wide_record_drop	UNSUPPORTED effect IO.args
+UNSUP	reg_wide_record_stale	UNSUPPORTED effect IO.args
+UNSUP	reg_wnf_deep_chain	UNSUPPORTED main type ADT Bool
+PASS	reg_wnf_memo_bound_key
+PASS	reg_word_copy_native
+UNSUP	run_array_atomic_fadd	UNSUPPORTED unfilled law Array.atomic.fadd
+SKIP	run_array_bounds_000	checker-only
+SKIP	run_array_bounds_001	checker-only
+UNSUP	run_array_boxed_get	UNSUPPORTED array ctor ALeaf
+UNSUP	run_array_clone_const	UNSUPPORTED array ctor ANode
+UNSUP	run_array_fill_fold	UNSUPPORTED unfilled law F32.add
+UNSUP	run_array_fork	UNSUPPORTED unfilled law Array.atomic.min
+UNSUP	run_array_fork_unshare	UNSUPPORTED match on Array
+UNSUP	run_array_get_unchecked	UNSUPPORTED unfilled law F32.add
+PASS	run_array_get_unchecked_boxed
+PASS	run_array_get_unchecked_struct
+PASS	run_array_lent
+UNSUP	run_array_map_loop	UNSUPPORTED array ctor ALeaf
+UNSUP	run_array_nested_fork	UNSUPPORTED array ctor ALeaf
+UNSUP	run_array_poly_elem	UNSUPPORTED unfilled law U32.to_f32
+UNSUP	run_array_redirect_race	UNSUPPORTED unfilled law Array.atomic.add
+UNSUP	run_array_size	UNSUPPORTED array ctor ALeaf
+SKIP	run_array_slab	checker-only
+UNSUP	run_array_split_join	UNSUPPORTED match on Array
+SKIP	run_array_struct_swap	checker-only
+PASS	run_array_wrap_high_index
+PASS	run_array_wrap_index
+UNSUP	run_axiom_whitelist_no_warning	UNSUPPORTED unfilled law F32.add
+PASS	run_beta_nested_redex
+PASS	run_binary_search
+SKIP	run_binop_probe_split	checker-only
+PASS	run_bit_walking
+PASS	run_bst_insert
+UNSUP	run_bubble_sort_array	UNSUPPORTED array ctor ANode
+PASS	run_closures_hof
+PASS	run_computed_match
+PASS	run_concat_operator_sugar
+UNSUP	run_const_array_op_js	UNSUPPORTED array ctor ALeaf
+PASS	run_ctr_at_position
+PASS	run_ctr_dotted_field
+UNSUP	run_evening_program	UNSUPPORTED array ctor ANode
+PASS	run_expr_interpreter
+UNSUP	run_f32_fixed_text	UNSUPPORTED unfilled law F32.neg
+UNSUP	run_f32_hypot_gpu	UNSUPPORTED unfilled law F32.mul
+UNSUP	run_f32_neg_const_js	UNSUPPORTED unfilled law F32.neg
+UNSUP	run_f32_pow_unit_base	UNSUPPORTED unfilled law F32.div
+UNSUP	run_f32_read_long_invalid	UNSUPPORTED unfilled law F32.read
+UNSUP	run_f32_read_round_once	UNSUPPORTED unfilled law F32.read
+UNSUP	run_f32_read_whitespace	UNSUPPORTED ctl char
+PASS	run_family_arg_hot
+PASS	run_family_field_hot
+UNSUP	run_flat_copy_share	UNSUPPORTED unfilled law U32.to_f32
+UNSUP	run_float_arithmetic	UNSUPPORTED unfilled law F32.add
+UNSUP	run_float_ops	UNSUPPORTED unfilled law F32.mod
+UNSUP	run_float_printing	UNSUPPORTED unfilled law F32.show
+UNSUP	run_float_specials	UNSUPPORTED unfilled law F32.div
+UNSUP	run_float_text	UNSUPPORTED unfilled law F32.read
+UNSUP	run_float_text_roundtrip	UNSUPPORTED unfilled law F32.mul
+PASS	run_fn_capture_owns
+PASS	run_fork_after_call
+PASS	run_fork_held_family
+PASS	run_fork_leaf_result_loop
+PASS	run_fork_shapes
+PASS	run_fork_shared_flat
+PASS	run_fuel_loops
+SKIP	run_gfx_ppm_codec	checker-only
+PASS	run_gpu_mark
+UNSUP	run_gpu_trig	UNSUPPORTED unfilled law F32.sin
+PASS	run_graph_bfs
+PASS	run_harness_cache_compile
+UNSUP	run_harness_cache_compile_double	UNSUPPORTED main type ADT Nat
+PASS	run_harness_cache_purity
+UNSUP	run_harness_cache_purity_grow	UNSUPPORTED main type ADT Nat
+UNSUP	run_harness_cache_purity_shrink	UNSUPPORTED main type ADT Nat
+PASS	run_harness_cache_stats
+UNSUP	run_harness_cache_stats_flip	UNSUPPORTED main type ADT Cmp
+UNSUP	run_ids_unique	UNSUPPORTED effect IO.args
+PASS	run_if_elif_desugar
+PASS	run_inline_applied_fun
+PASS	run_insertion_sort
+UNSUP	run_js_group_args	UNSUPPORTED effect IO.now
+UNSUP	run_js_loop_capture	UNSUPPORTED effect IO.now
+UNSUP	run_js_tail_closure	UNSUPPORTED effect IO.now
+PASS	run_list_map_fold_ops
+PASS	run_list_rebox_generic_sum
+UNSUP	run_list_rebox_sum	UNSUPPORTED effect IO.args
+PASS	run_list_string_lookups
+PASS	run_literal_sugar
+UNSUP	run_map_bit_native	UNSUPPORTED ctl char
+PASS	run_map_set_ops
+PASS	run_matrix_multiply_array
+PASS	run_matrix_tuples
+PASS	run_morning_program
+PASS	run_nat_add_infix
+UNSUP	run_nat_div_native	UNSUPPORTED effect IO.args
+UNSUP	run_nat_mul_wide	UNSUPPORTED effect IO.args
+PASS	run_nat_native
+DIFF	run_nat_overflow	rc=101 got=exit 101~ want=bend: a Nat past the largest immediate 2^48-1~exit 1~ blood trap: assertion_failed in app:app.trap_nat at main.blood:9
+UNSUP	run_nat_overflow_wide	UNSUPPORTED effect IO.args
+PASS	run_native_numeric_boundaries
+PASS	run_nested_tuples_records
+PASS	run_overuse_clone
+PASS	run_rle_roundtrip
+PASS	run_sieve_eratosthenes
+PASS	run_spare_reuse
+PASS	run_state_machine
+PASS	run_stencil3d
+PASS	run_string_algorithms
+UNSUP	run_string_contains_lent	UNSUPPORTED effect IO.args
+DIFF	run_string_contains_long	rc=139 got=exit 139~ want=False~ blood crash: SIGSEGV (signal 11) addr=0x16ee87ff0 (possible stack overflow)
+UNSUP	run_string_walk_char_widths	UNSUPPORTED main type ADT Sigma
+UNSUP	run_u32_mod_operator	UNSUPPORTED unfilled law F32.mod
+PASS	run_u32_pow
+UNSUP	run_unsafe_forward	UNSUPPORTED String value main
+UNSUP	run_unsafe_mark	UNSUPPORTED String value main
+UNSUP	run_unsafe_mutual	UNSUPPORTED String value main
+UNSUP	run_unsafe_tail_cycle	UNSUPPORTED effect IO.now
+PASS	run_wide_frame_x9
+PASS	run_wide_record
+PASS	run_word_arithmetic
+PASS	run_word_bitwise_literals
+PASS	run_word_compare
+BUILDFAIL	run_word_div_mod	[check] rejected invalid_operator: integer division by zero (`/ 0` always traps; use a non-zero divisor, or `.checked_div(...)` for dynamic divisors) (app.f1) at main.blood:93:41 (expr 6)
+PASS	run_word_wrap_chains

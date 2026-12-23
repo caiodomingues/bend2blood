@@ -1,0 +1,61 @@
+struct Heap { m: Vec<u64>, code: u64 }
+const NUL: u64 = 9223372036854775808
+@inline fn tag(h: Heap, v: u64) -> u64 { if v >= NUL { v - NUL } else { h.m[v] } }
+@inline fn b2w(b: bool) -> u64 { if b { NUL + 1 } else { NUL } }
+@inline fn w2b(w: u64) -> bool { w == NUL + 1 }
+@inline fn cmp(a: u64, b: u64) -> u64 { if a < b { NUL } else { if a == b { NUL + 1 } else { NUL + 2 } } }
+@inline fn nat_chk(a: u64) -> u64 { if a >= 281474976710656 { trap_nat() } else { a } }
+fn trap_nat() -> u64 { assert false
+ 0 }
+fn unreachable_arm() -> u64 { assert false
+ 0 }
+fn str_lit(mut h: Heap, s: str, nil: u64, con: u64) -> u64 {
+    let cs: Vec<u64> = []
+    for c in s.chars() { cs.push(c.to_u64()) }
+    let acc: u64 = NUL + nil
+    let i: u64 = cs.len()
+    while i > 0 { i -= 1
+        let p: u64 = h.m.len()
+        h.m.push(con); h.m.push(cs[i]); h.m.push(acc)
+        acc = p
+    }
+    acc
+}
+fn push_char(mut b: std.bytes.Bytes, c0: u64) {
+    let c: u64 = if (c0 >= 55296 && c0 < 57344) || c0 > 1114111 { 65533 } else { c0 }
+    if c < 128 { b.push_byte(c.to_u8()) } else {
+    if c < 2048 { b.push_byte((192 | (c >> 6)).to_u8()); b.push_byte((128 | (c & 63)).to_u8()) } else {
+    if c < 65536 { b.push_byte((224 | (c >> 12)).to_u8()); b.push_byte((128 | ((c >> 6) & 63)).to_u8()); b.push_byte((128 | (c & 63)).to_u8()) } else {
+    b.push_byte((240 | (c >> 18)).to_u8()); b.push_byte((128 | ((c >> 12) & 63)).to_u8()); b.push_byte((128 | ((c >> 6) & 63)).to_u8()); b.push_byte((128 | (c & 63)).to_u8()) } } }
+}
+fn str_out(h: Heap, s: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    let p: u64 = s
+    while p < NUL { push_char(mut b, h.m[p + 1]); p = h.m[p + 2] }
+    b
+}
+fn arr_new(mut h: Heap, d: u64, v: u64) -> u64 {
+    let n: u64 = 1u64 << d
+    let p: u64 = h.m.len()
+    h.m.push(n)
+    for _ in 0..n { h.m.push(v) }
+    p
+}
+fn arr_at(h: Heap, a: u64, i: u64) -> u64 { a + 1 + (i & (h.m[a] - 1)) }
+fn arr_set(mut h: Heap, a: u64, i: u64, v: u64) -> u64 { let k: u64 = arr_at(h, a, i)
+    h.m[k] = v
+    a }
+fn arr_swap(mut h: Heap, a: u64, i: u64, v: u64) -> u64 { let k: u64 = arr_at(h, a, i)
+    let old: u64 = h.m[k]
+    h.m[k] = v
+    pair(mut h, a, old) }
+fn arr_get(mut h: Heap, a: u64, i: u64) -> u64 { let v: u64 = h.m[arr_at(h, a, i)]
+    pair(mut h, a, v) }
+fn arr_clone(mut h: Heap, a: u64) -> u64 { let n: u64 = h.m[a]
+    let p: u64 = h.m.len()
+    for i in 0..n + 1 { let x: u64 = h.m[a + i]
+        h.m.push(x) }
+    pair(mut h, a, p) }
+fn pair(mut h: Heap, a: u64, b: u64) -> u64 { let p: u64 = h.m.len()
+    h.m.push(0); h.m.push(a); h.m.push(b)
+    p }

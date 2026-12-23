@@ -1,0 +1,212 @@
+namespace rt
+
+// A word is an immediate (below NODE) or NODE | index of a node header.
+// Header: tag << 32 | fields << 24 | extra references. The count sits in the
+// low bits so that keep and sink are one atomic add or subtract.
+pub const NODE: u64 = 4611686018427387904
+const MAX_REFS: u64 = 16777215
+// A freed header: this tag over the index of the next batch in the depot.
+const DEAD: u64 = 18446744069414584320
+const LOW: u64 = 4294967295
+const CHUNK: u64 = 4096
+const CLASSES: u64 = 256
+const BATCH: u64 = 1024
+
+/// The one heap of a program, shared by every task. Relaxed access is enough
+/// for fields: a node reaches another task only through a fork or a join.
+pub struct Mem {
+    priv w: Vec<std.sync.Atomic<u64>>
+    priv top: std.sync.Atomic<u64>
+    /// Per field count, a stack of free lists for any task to take. Class 0
+    /// holds unused ends of chunks. A word is version << 32 | index; the
+    /// version makes a compare-exchange fail if the stack changed and changed back.
+    priv depot: Vec<std.sync.Atomic<u64>>
+    priv live: std.sync.Atomic<i64>
+    /// Freed nodes are never reused, so every use after free is caught.
+    priv quarantine: bool
+}
+
+/// One task's allocator. A task opens its own and closes it before it ends;
+/// memory it leaves unclosed is lost to the others.
+pub struct Lane {
+    priv at: u64
+    priv end: u64
+    priv free: Vec<u64>
+    priv count: Vec<u64>
+    priv work: Vec<u64>
+    priv live: i64
+}
+
+pub fn Mem.new(words: u64, quarantine: bool) -> Mem {
+    // free lists and the depot store indices in 32 bits
+    assert words <= LOW
+    let w: Vec<std.sync.Atomic<u64>> = Vec.with_capacity(words)
+    for _ in 0..words { w.push(std.sync.Atomic.new(0u64)) }
+    let depot: Vec<std.sync.Atomic<u64>> = Vec.with_capacity(CLASSES)
+    for _ in 0..CLASSES { depot.push(std.sync.Atomic.new(0u64)) }
+    Mem { w: move w, top: std.sync.Atomic.new(0u64), depot: move depot, live: std.sync.Atomic.new(0i64), quarantine }
+}
+
+/// Nodes in use, counting only closed lanes.
+pub fn Mem.live(m: Mem) -> i64 { m.live.load(.Acquire) }
+
+pub fn open() -> Lane {
+    let free: Vec<u64> = Vec.with_capacity(CLASSES)
+    let count: Vec<u64> = Vec.with_capacity(CLASSES)
+    for _ in 0..CLASSES {
+        free.push(0)
+        count.push(0)
+    }
+    Lane { at: 0, end: 0, free: move free, count: move count, work: [], live: 0 }
+}
+
+/// Hands everything the lane still holds to the depot. Closing twice is harmless.
+pub fn close(m: Mem, mut l: Lane) {
+    for n in 1..CLASSES { spill(m, mut l, n) }
+    if l.end - l.at >= 2 {
+        write(m.w.view_of(), l.at + 1, l.end)
+        deposit(m, 0, l.at)
+    }
+    l.at = 0
+    l.end = 0
+    let _ = m.live.fetch_add(l.live, .AcqRel)
+    l.live = 0
+}
+
+priv fn spill(m: Mem, mut l: Lane, n: u64) {
+    if l.free[n] != 0 { deposit(m, n, l.free[n]) }
+    l.free[n] = 0
+    l.count[n] = 0
+}
+
+priv fn deposit(m: Mem, class: u64, i: u64) {
+    let d: [std.sync.Atomic<u64>] = m.depot.view_of()
+    loop {
+        let old: u64 = d[class].load(.Acquire)
+        write(m.w.view_of(), i, DEAD | (old & LOW))
+        if d[class].compare_exchange(old, next_version(old) | i, .AcqRel, .Acquire).1 { return }
+    }
+}
+
+priv fn withdraw(m: Mem, class: u64) -> u64 {
+    let d: [std.sync.Atomic<u64>] = m.depot.view_of()
+    loop {
+        let old: u64 = d[class].load(.Acquire)
+        let i: u64 = old & LOW
+        if i == 0 { return 0 }
+        // i may already belong to another task; the exchange then fails
+        let next: u64 = read(m.w.view_of(), i) & LOW
+        if d[class].compare_exchange(old, next_version(old) | next, .AcqRel, .Acquire).1 { return i }
+    }
+}
+
+priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 32 }
+
+pub fn is_node(w: u64) -> bool { w >= NODE }
+
+priv fn read(w: [std.sync.Atomic<u64>], i: u64) -> u64 { w[i].load(.Relaxed) }
+priv fn write(w: [std.sync.Atomic<u64>], i: u64, v: u64) { w[i].store(v, .Relaxed) }
+priv fn head(w: [std.sync.Atomic<u64>], i: u64) -> u64 {
+    let h: u64 = w[i].load(.Acquire)
+    assert h < DEAD
+    h
+}
+priv fn arity(h: u64) -> u64 { (h >> 24) & 255 }
+
+/// A new node with 1 to 255 fields. Every field must be `put` before the node
+/// is used; a constructor without fields is an immediate, never a node.
+pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 {
+    assert fields > 0 && fields < CLASSES
+    let i: u64 = l.free[fields]
+    if i == 0 { i = withdraw(m, fields) }
+    if i != 0 {
+        l.free[fields] = read(m.w.view_of(), i + 1)
+    } else {
+        i = bump(m, mut l, fields + 1)
+    }
+    l.live += 1
+    write(m.w.view_of(), i, (tag << 32) | (fields << 24))
+    NODE | i
+}
+
+priv fn bump(m: Mem, mut l: Lane, size: u64) -> u64 {
+    while l.at + size > l.end {
+        let rest: u64 = withdraw(m, 0)
+        if rest != 0 {
+            l.at = rest
+            l.end = read(m.w.view_of(), rest + 1)
+            continue
+        }
+        l.at = m.top.fetch_add(CHUNK, .Relaxed)
+        l.end = l.at + CHUNK
+        assert l.end <= m.w.len()
+        // 0 ends a free list, so no node may sit at index 0
+        if l.at == 0 { l.at = 1 }
+    }
+    let i: u64 = l.at
+    l.at += size
+    i
+}
+
+pub fn put(m: Mem, node: u64, field: u64, v: u64) { write(m.w.view_of(), node - NODE + 1 + field, v) }
+
+pub fn tag(m: Mem, node: u64) -> u64 { head(m.w.view_of(), node - NODE) >> 32 }
+
+/// Reads a field without owning it. A match reads its fields, then calls
+/// `consume`, which makes those words owned.
+pub fn field(m: Mem, node: u64, i: u64) -> u64 { read(m.w.view_of(), node - NODE + 1 + i) }
+
+/// Adds n references to a word. Immediates need none.
+pub fn keep(m: Mem, w: u64, n: u64) {
+    if w < NODE { return }
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    let h: u64 = ws[w - NODE].fetch_add(n, .Relaxed)
+    assert h < DEAD
+    assert (h & MAX_REFS) + n <= MAX_REFS
+}
+
+/// Ends one reference to a matched node and gives its fields to the caller.
+pub fn consume(m: Mem, mut l: Lane, node: u64) {
+    let i: u64 = node - NODE
+    let h: u64 = head(m.w.view_of(), i)
+    if (h & MAX_REFS) == 0 {
+        release(m, mut l, i, arity(h))
+        return
+    }
+    for f in 0..arity(h) { keep(m, field(m, node, f), 1) }
+    // Another task may have dropped its reference meanwhile, so this can be
+    // the last one; sink then undoes the keeps above.
+    sink(m, mut l, node)
+}
+
+/// Drops one reference, and everything only it kept alive. Iterative, since a
+/// list may be deeper than the native stack.
+pub fn sink(m: Mem, mut l: Lane, w: u64) {
+    if w < NODE { return }
+    l.work.push(w)
+    while l.work.len() > 0 {
+        let i: u64 = l.work[l.work.len() - 1] - NODE
+        l.work.truncate(l.work.len() - 1)
+        let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+        let h: u64 = head(ws, i)
+        let last: bool = (h & MAX_REFS) == 0 || (ws[i].fetch_sub(1, .AcqRel) & MAX_REFS) == 0
+        if last {
+            for f in 0..arity(h) {
+                let v: u64 = read(ws, i + 1 + f)
+                if v >= NODE { l.work.push(v) }
+            }
+            release(m, mut l, i, arity(h))
+        }
+    }
+}
+
+priv fn release(m: Mem, mut l: Lane, i: u64, fields: u64) {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    write(ws, i, DEAD)
+    l.live -= 1
+    if m.quarantine { return }
+    write(ws, i + 1, l.free[fields])
+    l.free[fields] = i
+    l.count[fields] += 1
+    if l.count[fields] == BATCH { spill(m, mut l, fields) }
+}
