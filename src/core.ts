@@ -204,7 +204,10 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
 
   /** An effect is a node the event loop reads: its live arguments, then its continuation. */
   function effect(k: string): { params: Local[]; body: Raw } {
-    if (!rt.effect(k)) throw new Unsupported(`effect ${k}`);
+    if (!rt.effect(k)) {
+      if (!tld(k).i!.some((f) => f.endsWith(".c"))) throw new Rejected(`Error: no .c import: ${k}`);
+      throw new Unsupported(`effect ${k}`);
+    }
     const params = doms(k).filter(is_live).map((x) => local(shape(x[2])));
     const tag = EFFECT_TAG + effects.size;
     effects.set(k, { name: k, tag, args: params.length - 1 });
@@ -516,7 +519,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     if (t.$ === "Eql") return void write(out, "{==}");
     if (t.$ !== "ADT" || t.k === "IO.OP" || book.tlds[t.k]?.$ !== "ADT") {
       const text = Bend.term_show(Bend.term_lower(T)).replace(/\s+/g, " ").slice(0, 60);
-      throw new Unsupported(`printing a value of type ${text}`);
+      throw new Rejected(`Error: a value of type ${text} cannot be printed (a function, a Type, an erased or dependent field)`);
     }
     switch (t.k) {
       case "U32": return void write_text(out, via("U32.show", x));
@@ -560,7 +563,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       else if (open !== inside) write(out, open);
       let tel = Bend.tele_fill(book, c.T, t.x, Bend.ctx_nil());
       for (let i = 0, d = Bend.tele_open(book, tel); d; i += 1, d = Bend.tele_open(book, tel)) {
-        if (d.q.$ === "None") throw new Unsupported("printing a constructor with an erased field");
+        if (d.q.$ === "None") throw new Rejected("Error: a constructor with an erased field cannot be printed");
         if (open === "[" ? i === 0 && inside === open : i > 0) write(out, ", ");
         const field = local(shape(d.A));
         binds.push(field);

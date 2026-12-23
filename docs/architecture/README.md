@@ -66,7 +66,7 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 
 ## Tests
 
-`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks and what the optimizing steps do, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
+`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks and what the optimizing steps do, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. Those marked `rejected` are programs that Bend does not compile to a native program either, such as those with effects only in JavaScript. A new failure is an error, and so is a listed program that starts to pass.
 
 ## Limits
 
