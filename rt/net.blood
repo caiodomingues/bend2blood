@@ -1,0 +1,362 @@
+namespace rt
+
+const INET: i32 = 2
+const ADDR_LEN: u32 = 16
+/// The most data that fits an IPv4 datagram.
+const MAX_DATAGRAM: u64 = 65507
+const CHUNK_BYTES: u64 = 65536
+
+/// The address of a dotted IPv4 host. A part with a leading zero is refused,
+/// since some systems read it as octal.
+priv fn address(host: [u8], port: u64) -> Option<std.os.SockAddrIn> {
+    if port > 65535 { return .None }
+    let addr: u32 = 0
+    let part: u32 = 0
+    let digits: u64 = 0
+    let parts: u32 = 0
+    for i in 0..host.len() + 1 {
+        if i == host.len() || host[i] == 46 {
+            if digits == 0 || parts == 4 { return .None }
+            addr |= part << (parts * 8)
+            parts += 1
+            part = 0
+            digits = 0
+        } else {
+            let c: u8 = host[i]
+            if c < 48 || c > 57 || (digits > 0 && part == 0) { return .None }
+            part = part * 10 + (c - 48).to_u32()
+            digits += 1
+            if part > 255 { return .None }
+        }
+    }
+    if parts != 4 { return .None }
+    .Some(std.os.sockaddr_in(swap(port.to_u16()), addr))
+}
+
+/// Network byte order.
+priv fn swap(port: u16) -> u16 { (port << 8) | (port >> 8) }
+
+priv fn host_text(addr: u32) -> str { "${addr & 255}.${(addr >> 8) & 255}.${(addr >> 16) & 255}.${addr >> 24}" }
+
+/// A socket bound to host and port that never blocks.
+priv fn open_bound(at: std.os.SockAddrIn, listens: bool) -> i32 needs { Posix } fails { std.os.Errno } {
+    let fd: i32 = Posix.socket(INET, if listens { std.os.SOCK_STREAM } else { std.os.SOCK_DGRAM }, 0)?
+    let _ = Posix.signal(13, 1)
+    try {
+        if listens {
+            let _ = Posix.setsockopt(fd, std.os.SOL_SOCKET, std.os.SO_REUSEADDR, std.os.SockOpt { value: 1 }, 4) catch { std.os.Errno { .. } => 0 }
+        }
+        let _ = Posix.bind(fd, at, ADDR_LEN)?
+        if listens { let _ = Posix.listen(fd, 512)? }
+        no_wait(fd)?
+        fd
+    } catch {
+        e => {
+            let _ = Posix.close(fd)
+            fail e
+        }
+    }
+}
+
+priv fn bound(m: Mem, mut l: Lane, host: u64, port: u64, listens: bool) -> u64 needs { Sys, Posix } {
+    let name = take_text(m, mut l, host)
+    let at: std.os.SockAddrIn = match address(name.view_of(), port) {
+        .Some(a) => a,
+        .None => { return fail_with(m, mut l, std.os.EINVAL) }
+    }
+    let fd: i32 = open_bound(at, listens) catch { std.os.Errno { code } => return fail_with(m, mut l, code) }
+    box(m, mut l, DONE, fd.to_u64())
+}
+
+pub fn eff_tcp_listen(m: Mem, mut l: Lane, host: u64, port: u64) -> u64 needs { Sys, Posix } { bound(m, mut l, host, port, true) }
+pub fn eff_udp_bind(m: Mem, mut l: Lane, host: u64, port: u64) -> u64 needs { Sys, Posix } { bound(m, mut l, host, port, false) }
+
+priv fn close_hand(fd: u64) -> u64 needs { Posix } {
+    let _ = Posix.close(fd.to_i32())
+    UNIT
+}
+
+pub fn eff_socket_close(_m: Mem, mut _l: Lane, fd: u64) -> u64 needs { Posix } { close_hand(fd) }
+pub fn eff_listener_close(_m: Mem, mut _l: Lane, fd: u64) -> u64 needs { Posix } { close_hand(fd) }
+
+pub fn eff_tcp_accept(_m: Mem, mut _l: Lane, mut io: Loop, fd: u64, k: u64) -> u64 {
+    // even a first try waits its turn, so a long backlog cannot starve timers
+    io.wait(Wait.new(.Accept, k, fd, false))
+}
+
+pub fn eff_tcp_try_accept(_m: Mem, mut _l: Lane, mut io: Loop, fd: u64, ms: u64, k: u64) -> u64 needs { std.sys.Clock } {
+    let w = Wait.new(.Accept, k, fd, false)
+    w.limit(ms)
+    io.wait(move w)
+}
+
+pub fn go_accept(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let from = std.os.sockaddr_in(0, 0)
+    let len = std.os.SockLen { len: 128 }
+    let r: u64 = try {
+        let fd: i32 = Posix.accept(w.fd, mut from, mut len)?
+        no_wait(fd)?
+        box(m, mut l, DONE, fd.to_u64())
+    } catch {
+        std.os.Errno { code } => {
+            if code == std.os.EINTR || w.goes_on(code) { return io.wait(move w) }
+            if code == std.os.EAGAIN { return Wait.gives_up(m, mut l, w, UNIT) }
+            fail_with(m, mut l, code)
+        }
+    }
+    Wait.answer(m, mut l, w, r)
+}
+
+pub fn eff_tcp_connect(m: Mem, mut l: Lane, mut io: Loop, host: u64, port: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let name = take_text(m, mut l, host)
+    let at: std.os.SockAddrIn = match address(name.view_of(), port) {
+        .Some(a) => a,
+        .None => { return fail_with(m, mut l, std.os.EINVAL) }
+    }
+    let fd: i32 = Posix.socket(INET, std.os.SOCK_STREAM, 0) catch { std.os.Errno { code } => return fail_with(m, mut l, code) }
+    let _ = Posix.signal(13, 1)
+    try {
+        no_wait(fd)?
+        let _ = Posix.connect(fd, at, ADDR_LEN)?
+    } catch {
+        std.os.Errno { code } => {
+            // an interrupted connect goes on in the background
+            if code == std.os.EINPROGRESS || code == std.os.EINTR { return io.wait(Wait.new(.Connect, k, fd.to_u64(), true)) }
+            let _ = Posix.close(fd)
+            return fail_with(m, mut l, code)
+        }
+    }
+    box(m, mut l, DONE, fd.to_u64())
+}
+
+pub fn go_connect(m: Mem, mut l: Lane, w: Wait) -> u64 needs { Sys, Posix } {
+    let value = std.os.SockValue { bytes: [0; 128] }
+    let len = std.os.SockLen { len: 4 }
+    let code: i32 = try {
+        let _ = Posix.getsockopt(w.fd, std.os.SOL_SOCKET, std.os.SO_ERROR, mut value, mut len)?
+        value.bytes[0].to_i32() | (value.bytes[1].to_i32() << 8)
+    } catch { std.os.Errno { code } => code }
+    if code == 0 { return box(m, mut l, DONE, w.hand.to_u64()) }
+    let _ = Posix.close(w.fd)
+    fail_with(m, mut l, code)
+}
+
+priv fn receive(m: Mem, mut l: Lane, mut io: Loop, move w: Wait, max: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    if max == 0 {
+        let r: u64 = fail_with(m, mut l, std.os.EINVAL)
+        return Wait.answer(m, mut l, w, r)
+    }
+    w.max = max
+    if w.op is .RecvFrom { return io.wait(move w) }
+    go_recv(m, mut l, mut io, move w)
+}
+
+pub fn eff_tcp_recv(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    receive(m, mut l, mut io, Wait.new(.Recv, k, fd, false), max)
+}
+
+pub fn eff_tcp_recv_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Recv, k, fd, false)
+    w.bytes = true
+    receive(m, mut l, mut io, move w, max)
+}
+
+pub fn eff_tcp_try_recv(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Recv, k, fd, false)
+    w.limit(ms)
+    receive(m, mut l, mut io, move w, max)
+}
+
+pub fn eff_tcp_try_recv_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Recv, k, fd, false)
+    w.bytes = true
+    w.limit(ms)
+    receive(m, mut l, mut io, move w, max)
+}
+
+pub fn eff_udp_recv_from(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    receive(m, mut l, mut io, Wait.new(.RecvFrom, k, fd, false), max)
+}
+
+pub fn eff_udp_recv_bytes_from(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.RecvFrom, k, fd, false)
+    w.bytes = true
+    receive(m, mut l, mut io, move w, max)
+}
+
+pub fn eff_udp_try_recv_from(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.RecvFrom, k, fd, false)
+    w.limit(ms)
+    receive(m, mut l, mut io, move w, max)
+}
+
+pub fn eff_udp_try_recv_bytes_from(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.RecvFrom, k, fd, false)
+    w.bytes = true
+    w.limit(ms)
+    receive(m, mut l, mut io, move w, max)
+}
+
+/// Some{data}, or None{} when the peer has sent everything.
+pub fn go_recv(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let into = std.bytes.Bytes.zeroed(if w.max < CHUNK_BYTES * 16 { w.max } else { CHUNK_BYTES * 16 })
+    let n: i64 = try {
+        let room = into.slice_mut(0, into.len())
+        Posix.recv(w.fd, mut room, 0)?
+    } catch {
+        std.os.Errno { code } => {
+            if code == std.os.EINTR { return go_recv(m, mut l, mut io, move w) }
+            if w.goes_on(code) { return io.wait(move w) }
+            if code == std.os.EAGAIN { return Wait.gives_up(m, mut l, w, UNIT) }
+            let r: u64 = fail_with(m, mut l, code)
+            return Wait.answer(m, mut l, w, r)
+        }
+    }
+    let got: u64 = NONE
+    if n > 0 {
+        let data: u64 = data_of(m, mut l, into.view_range(0, n.to_u64()), w.bytes)
+        got = box(m, mut l, SOME, data)
+    }
+    let r: u64 = box(m, mut l, DONE, got)
+    Wait.answer(m, mut l, w, r)
+}
+
+/// (host, (port, data)).
+pub fn go_recv_from(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let into = std.bytes.Bytes.zeroed(if w.max < MAX_DATAGRAM { w.max } else { MAX_DATAGRAM })
+    let from = std.os.sockaddr_in(0, 0)
+    let len = std.os.SockLen { len: 128 }
+    let n: i64 = try {
+        let room = into.slice_mut(0, into.len())
+        Posix.recvfrom(w.fd, mut room, 0, mut from, mut len)?
+    } catch {
+        std.os.Errno { code } => {
+            if code == std.os.EINTR || w.goes_on(code) { return io.wait(move w) }
+            if code == std.os.EAGAIN { return Wait.gives_up(m, mut l, w, UNIT) }
+            let r: u64 = fail_with(m, mut l, code)
+            return Wait.answer(m, mut l, w, r)
+        }
+    }
+    let data: u64 = data_of(m, mut l, into.view_range(0, n.to_u64()), w.bytes)
+    let rest: u64 = pair(m, mut l, swap(from.port).to_u64(), data)
+    let host: u64 = text(m, mut l, host_text(from.addr))
+    let all: u64 = pair(m, mut l, host, rest)
+    let r: u64 = box(m, mut l, DONE, all)
+    Wait.answer(m, mut l, w, r)
+}
+
+/// Takes what a send has to send. False, with the answer in `at`, if it is a
+/// List with something other than bytes.
+priv fn load(m: Mem, mut l: Lane, mut w: Wait, data: u64) -> bool needs { Sys } {
+    if !w.bytes {
+        w.data = take_text(m, mut l, data)
+        return true
+    }
+    if !all_bytes(m, data) {
+        let r: u64 = fail_rest(m, mut l, std.os.EINVAL, data)
+        w.at = Wait.answer(m, mut l, w, r)
+        return false
+    }
+    w.data = take_bytes(m, mut l, data)
+    true
+}
+
+priv fn send(m: Mem, mut l: Lane, mut io: Loop, move w: Wait, data: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    if !load(m, mut l, mut w, data) { return w.at }
+    go_send(m, mut l, mut io, move w)
+}
+
+pub fn eff_tcp_send(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    send(m, mut l, mut io, Wait.new(.Send, k, fd, true), data)
+}
+
+pub fn eff_tcp_send_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Send, k, fd, true)
+    w.bytes = true
+    send(m, mut l, mut io, move w, data)
+}
+
+pub fn eff_tcp_try_send(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Send, k, fd, true)
+    w.limit(ms)
+    send(m, mut l, mut io, move w, data)
+}
+
+pub fn eff_tcp_try_send_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.Send, k, fd, true)
+    w.bytes = true
+    w.limit(ms)
+    send(m, mut l, mut io, move w, data)
+}
+
+/// A send that stops early gives back the bytes it did not send, as a List
+/// even for a String: the kernel may stop inside a character.
+pub fn go_send(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    while w.at < w.data.len() {
+        let n: i64 = Posix.send(w.fd, w.data.view_range(w.at, w.data.len()), 0) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                if w.goes_on(code) { return io.wait(move w) }
+                let rest: u64 = data_of(m, mut l, w.data.view_range(w.at, w.data.len()), true)
+                if code == std.os.EAGAIN { return Wait.gives_up(m, mut l, w, rest) }
+                let r: u64 = fail_rest(m, mut l, code, rest)
+                return Wait.answer(m, mut l, w, r)
+            }
+        }
+        w.at += n.to_u64()
+    }
+    let r: u64 = box(m, mut l, DONE, UNIT)
+    Wait.answer(m, mut l, w, r)
+}
+
+priv fn send_to(m: Mem, mut l: Lane, mut io: Loop, move w: Wait, host: u64, port: u64, data: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let name = take_text(m, mut l, host)
+    if !load(m, mut l, mut w, data) { return w.at }
+    match address(name.view_of(), port) {
+        .Some(a) => { w.peer = a }
+        .None => {
+            let same: u64 = data_of(m, mut l, w.data.view_of(), w.bytes)
+            let r: u64 = fail_rest(m, mut l, std.os.EINVAL, same)
+            return Wait.answer(m, mut l, w, r)
+        }
+    }
+    go_send_to(m, mut l, mut io, move w)
+}
+
+pub fn eff_udp_send_to(m: Mem, mut l: Lane, mut io: Loop, fd: u64, host: u64, port: u64, data: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    send_to(m, mut l, mut io, Wait.new(.SendTo, k, fd, true), host, port, data)
+}
+
+pub fn eff_udp_send_bytes_to(m: Mem, mut l: Lane, mut io: Loop, fd: u64, host: u64, port: u64, data: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.SendTo, k, fd, true)
+    w.bytes = true
+    send_to(m, mut l, mut io, move w, host, port, data)
+}
+
+pub fn eff_udp_try_send_to(m: Mem, mut l: Lane, mut io: Loop, fd: u64, host: u64, port: u64, data: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.SendTo, k, fd, true)
+    w.limit(ms)
+    send_to(m, mut l, mut io, move w, host, port, data)
+}
+
+pub fn eff_udp_try_send_bytes_to(m: Mem, mut l: Lane, mut io: Loop, fd: u64, host: u64, port: u64, data: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let w = Wait.new(.SendTo, k, fd, true)
+    w.bytes = true
+    w.limit(ms)
+    send_to(m, mut l, mut io, move w, host, port, data)
+}
+
+/// A datagram goes whole or not at all.
+pub fn go_send_to(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    let _ = Posix.sendto(w.fd, w.data.view_of(), 0, w.peer, ADDR_LEN) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EINTR || w.goes_on(code) { return io.wait(move w) }
+            let same: u64 = data_of(m, mut l, w.data.view_of(), w.bytes)
+            if code == std.os.EAGAIN { return Wait.gives_up(m, mut l, w, same) }
+            let r: u64 = fail_rest(m, mut l, code, same)
+            return Wait.answer(m, mut l, w, r)
+        }
+    }
+    let r: u64 = box(m, mut l, DONE, UNIT)
+    Wait.answer(m, mut l, w, r)
+}

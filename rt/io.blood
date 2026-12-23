@@ -24,38 +24,75 @@ pub fn eff_io_now(_m: Mem, mut _l: Lane) -> u64 needs { std.sys.Clock } { std.sy
 
 pub fn eff_io_thread_count(m: Mem, mut _l: Lane) -> u64 { m.jobs.threads }
 
-/// The command line up to +RTS, which starts the runtime's own options.
+/// The command line without the runtime's own options, which stand between
+/// +RTS and -RTS. Everything after --RTS is the program's.
 priv fn args() -> Vec<std.bytes.Bytes> needs { std.sys.Env } {
     let out: Vec<std.bytes.Bytes> = [std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()]
     let i: u64 = 0
+    let ours: bool = false
+    let rest: bool = false
     while std.sys.Env.arg_bytes(i) is .Some(a) {
-        if a.view_of() == b"+RTS" { break }
-        out.push(move a)
         i += 1
+        if rest {
+            out.push(move a)
+        } else if a.view_of() == b"--RTS" {
+            rest = true
+        } else if a.view_of() == b"+RTS" || a.view_of() == b"-RTS" {
+            ours = a.view_of() == b"+RTS"
+        } else if !ours {
+            out.push(move a)
+        }
     }
     out
 }
 
-/// How many threads to use: `+RTS --threads N`, else `most`.
-pub fn thread_option(most: u64) -> u64 needs { Sys, std.sys.Env } {
-    let threads: u64 = most
+/// The runtime's options: those in BENDRTS, then those on the command line.
+priv fn options() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for word in (std.sys.Env.var("BENDRTS") ?? "").split(" ") {
+        if word != "" { out.push(word.clone()) }
+    }
     let i: u64 = 0
     let ours: bool = false
-    while std.sys.Env.arg(i) is .Some(a) {
+    while std.sys.Env.arg_bytes(i) is .Some(bytes) {
         i += 1
-        if !ours {
+        let a: str = std.text.from_utf8_lossy(bytes.view_of())
+        if a == "--RTS" { break }
+        if a == "+RTS" || a == "-RTS" {
             ours = a == "+RTS"
+        } else if ours {
+            out.push(move a)
+        }
+    }
+    out
+}
+
+/// How many threads to use: `--threads N`, else `most`.
+pub fn thread_option(most: u64) -> u64 needs { Sys, std.sys.Env } {
+    let all = options()
+    let threads: u64 = most
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] == "--gpu" {
+            // there is no GPU support to turn on or off
+            i += 2
             continue
         }
-        if a != "--threads" { stop(b"unknown runtime option") }
+        if all[i] != "--threads" { stop(std.bytes.of_str("unknown runtime option ${all[i]}")) }
         let n: u64 = 0
-        for c in (std.sys.Env.arg(i) ?? "").chars() {
-            let d: u64 = c.to_u64()
-            n = if d >= 48 && d <= 57 && n < 1000 { n * 10 + d - 48 } else { 0 }
+        if i + 1 < all.len() {
+            for c in all[i + 1].chars() {
+                let d: u64 = c.to_u64()
+                if d < 48 || d > 57 {
+                    n = 0
+                    break
+                }
+                if n < 1000 { n = n * 10 + d - 48 }
+            }
         }
         if n == 0 { stop(b"expected a thread count of 1 or more after --threads") }
-        i += 1
         threads = if n < most { n } else { most }
+        i += 2
     }
     threads
 }

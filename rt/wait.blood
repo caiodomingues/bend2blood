@@ -1,0 +1,115 @@
+namespace rt
+
+@derive(Copy)
+pub enum Op { Accept, Connect, Recv, Send, RecvFrom, SendTo, Open, Read, ReadLine, Write }
+
+/// A file or network effect that may have to wait for its descriptor.
+pub struct Wait {
+    op: Op
+    /// The continuation.
+    k: u64
+    /// The descriptor that Bend gets back with the answer.
+    hand: i32
+    /// What to wait for: fd is readable, or writable if out.
+    fd: i32
+    out: bool
+    /// A try_ effect answers Ready or Wait, the latter once `until` has passed.
+    timed: bool
+    until: u64
+    /// Text is a list of bytes, not a String.
+    bytes: bool
+    max: u64
+    data: std.bytes.Bytes
+    at: u64
+    peer: std.os.SockAddrIn
+}
+
+pub const NEVER: u64 = 18446744073709551615
+
+pub fn Wait.new(op: Op, k: u64, hand: u64, out: bool) -> Wait {
+    let fd: i32 = hand.to_i32()
+    Wait {
+        op, k, hand: fd, fd, out, timed: false, until: NEVER, bytes: false, max: 0,
+        data: std.bytes.Bytes.new(), at: 0, peer: std.os.sockaddr_in(0, 0)
+    }
+}
+
+pub fn Wait.limit(mut w: Wait, ms: u64) needs { std.sys.Clock } {
+    w.timed = true
+    w.until = std.sys.Clock.now() + ms * 1000000
+}
+
+/// True if a call that found nothing should wait for more.
+pub fn Wait.goes_on(w: Wait, code: i32) -> bool needs { std.sys.Clock } {
+    code == std.os.EAGAIN && (!w.timed || std.sys.Clock.now() < w.until)
+}
+
+/// (handle, r), with r in Ready for a try_ effect.
+pub fn Wait.answer(m: Mem, mut l: Lane, w: Wait, r: u64) -> u64 needs { Sys } {
+    let x: u64 = if w.timed { box(m, mut l, READY, r) } else { r }
+    pair(m, mut l, w.hand.to_u64(), x)
+}
+
+/// (handle, Wait{rest}).
+pub fn Wait.gives_up(m: Mem, mut l: Lane, w: Wait, rest: u64) -> u64 needs { Sys } {
+    let x: u64 = box(m, mut l, WAIT, rest)
+    pair(m, mut l, w.hand.to_u64(), x)
+}
+
+/// (code, message).
+pub fn error(m: Mem, mut l: Lane, code: i32) -> u64 needs { Sys } {
+    let s: u64 = text(m, mut l, std.os.Errno.message(std.os.Errno { code }))
+    pair(m, mut l, code.to_u64(), s)
+}
+
+pub fn fail_with(m: Mem, mut l: Lane, code: i32) -> u64 needs { Sys } {
+    let e: u64 = error(m, mut l, code)
+    box(m, mut l, FAIL, e)
+}
+
+/// Fail{((code, message), rest)}.
+pub fn fail_rest(m: Mem, mut l: Lane, code: i32, rest: u64) -> u64 needs { Sys } {
+    let e: u64 = error(m, mut l, code)
+    let both: u64 = pair(m, mut l, e, rest)
+    box(m, mut l, FAIL, both)
+}
+
+/// Bytes as a List or, decoded, as a String.
+pub fn data_of(m: Mem, mut l: Lane, data: [u8], bytes: bool) -> u64 needs { Sys } {
+    if !bytes { return text(m, mut l, std.text.from_utf8_lossy(data)) }
+    let out: u64 = NIL
+    let i: u64 = data.len()
+    while i > 0 {
+        i -= 1
+        out = cons(m, mut l, CON, data[i].to_u64(), out)
+    }
+    out
+}
+
+/// True if every element of a List is a byte. Borrows it.
+pub fn all_bytes(m: Mem, list: u64) -> bool {
+    let at: u64 = list
+    while is_node(at) {
+        if field(m, at, 0) > 255 { return false }
+        at = field(m, at, 1)
+    }
+    true
+}
+
+/// Consumes a List of bytes.
+pub fn take_bytes(m: Mem, mut l: Lane, list: u64) -> std.bytes.Bytes needs { Sys } {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = list
+    while is_node(at) {
+        out.push_byte((field(m, at, 0) & 255).to_u8())
+        let next: u64 = field(m, at, 1)
+        consume(m, mut l, at)
+        at = next
+    }
+    out
+}
+
+pub fn has_nul(data: [u8]) -> bool {
+    for b in data { if b == 0 { return true } }
+    false
+}

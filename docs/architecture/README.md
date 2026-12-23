@@ -45,6 +45,14 @@ Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads c
 
 Bend programs recurse as deep as their data. They run on a thread with 4 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
 
+## Files, network and processes
+
+One loop runs all IO computations on the main thread. An effect tries its system call at once. If the call would block, the computation parks as a `Wait` (`rt/wait.blood`), the loop runs others, and `select` says when to try again. `Process.run` is a `Child` with three pipes in the same loop.
+
+Reads and writes of files on disk run directly on the loop, so a very large one delays other computations. Bend uses helper threads there. Blood tasks are no replacement: a task stuck in a system call keeps one of the pool's few places, and programs with forks need them all.
+
+The exception is opening a FIFO, which blocks until the other end opens. A thread does that one call. It shares no memory with the program and talks to it through two pipes.
+
 ## Native versions of Base functions
 
 `U32.add` and others have native versions in `rt/`. The comment above each one names the Bend def and a hash of its body. If a Bend update changes the body, the compiler stops until someone reviews the native version and runs `bun run hashes`.
@@ -56,7 +64,7 @@ Bend programs recurse as deep as their data. They run on a thread with 4 GiB of 
 ## Limits
 
 - Bend's proofs hold for the Bend program. This compiler and its runtime are not verified, so the guarantee does not extend to the binary.
-- Out of scope: GPU execution (`!` runs on the CPU), windows, audio, Windows, and user effects written in C or JavaScript.
+- Out of scope: GPU execution (`!` runs on the CPU), windows, audio, the Windows system, and user effects written in C or JavaScript.
 
 ## Alternatives considered
 

@@ -1,0 +1,285 @@
+namespace rt
+
+const SIGKILL: i32 = 9
+const NO_HANG: i32 = 1
+const SPAWN_SETSIGDEF: i16 = 4
+/// macOS only: the child gets no descriptor but the three it is given.
+const SPAWN_CLOEXEC_DEFAULT: i16 = 16384
+const ENOEXEC: i32 = 8
+const PROCESS_CHUNK: u64 = 8192
+/// The longest pause between two looks at a child that closed its output.
+const MAX_CHECK: u64 = 10000000
+
+/// A running Process.run. A closed descriptor is -1.
+pub struct Child {
+    k: u64
+    pid: i32
+    input: i32
+    out: i32
+    err: i32
+    data: std.bytes.Bytes
+    sent: u64
+    out_data: std.bytes.Bytes
+    err_data: std.bytes.Bytes
+    max: u64
+    until: u64
+    /// When to ask if the child has ended, once its output is closed.
+    check: u64
+    pause: u64
+}
+
+/// Consumes a List of Strings.
+priv fn take_texts(m: Mem, mut l: Lane, list: u64, mut out: Vec<str>) -> bool needs { Sys } {
+    let ok: bool = true
+    let at: u64 = list
+    while is_node(at) {
+        let first: u64 = field(m, at, 0)
+        let next: u64 = field(m, at, 1)
+        consume(m, mut l, at)
+        let s = take_text(m, mut l, first)
+        if has_nul(s.view_of()) { ok = false }
+        out.push(std.text.from_utf8_lossy(s.view_of()))
+        at = next
+    }
+    ok
+}
+
+pub fn eff_process_run(m: Mem, mut l: Lane, mut io: Loop, program: u64, args: u64, input: u64, max: u64, ms: u64, k: u64) -> u64 needs { Sys, Posix, std.sys.ProcSys, std.sys.Env, std.sys.Clock } {
+    let argv: Vec<str> = []
+    let name = take_text(m, mut l, program)
+    argv.push(std.text.from_utf8_lossy(name.view_of()))
+    let ok: bool = take_texts(m, mut l, args, mut argv) && !has_nul(name.view_of())
+    let data = take_text(m, mut l, input)
+    if !ok || max == 0 || ms == 0 { return fail_with(m, mut l, std.os.EINVAL) }
+    let _ = Posix.signal(13, 1)
+    let child: Child = launch(argv) catch { std.os.Errno { code } => return fail_with(m, mut l, code) }
+    child.k = k
+    child.data = move data
+    child.max = max
+    child.until = std.sys.Clock.now() + ms * 1000000
+    if child.data.len() == 0 { shut(mut child.input) }
+    io.children.push(move child)
+    PARKED
+}
+
+priv fn shut(mut fd: i32) needs { Posix } {
+    if fd >= 0 { let _ = Posix.close(fd) }
+    fd = -1
+}
+
+/// A pipe clear of descriptors 0 to 2, which the child's setup overwrites.
+priv fn open_pipe() -> Pipe needs { Posix } fails { std.os.Errno } {
+    let p = Pipe { read: -1, write: -1 }
+    let _ = Posix.pipe(mut p)?
+    p.read = lift(p.read)?
+    p.write = lift(p.write)?
+    close_on_exec(p.read)?
+    close_on_exec(p.write)?
+    p
+}
+
+priv fn lift(fd: i32) -> i32 needs { Posix } fails { std.os.Errno } {
+    if fd > 2 { return fd }
+    let moved: i32 = Posix.fcntl(fd, 0, 3)?
+    let _ = Posix.close(fd)
+    moved
+}
+
+priv fn launch(argv: Vec<str>) -> Child needs { Posix, std.sys.ProcSys, std.sys.Env } fails { std.os.Errno } {
+    let pipes: [Pipe; 3] = [Pipe { read: -1, write: -1 }; 3]
+    try {
+        for i in 0..3 { pipes[i] = open_pipe()? }
+        no_wait(pipes[0].write)?
+        no_wait(pipes[1].read)?
+        no_wait(pipes[2].read)?
+        let actions = std.sys.SpawnActions { words: [0; 12] }
+        let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+        let signals = std.sys.SigSet { words: [0; 16] }
+        signals.words[0] = 1u64 << 12
+        check(Posix.actions_init(mut actions))?
+        check(Posix.attrs_init(mut attrs))?
+        check(Posix.actions_dup(mut actions, pipes[0].read, 0))?
+        check(Posix.actions_dup(mut actions, pipes[1].write, 1))?
+        check(Posix.actions_dup(mut actions, pipes[2].write, 2))?
+        check(Posix.attrs_defaults(mut attrs, signals))?
+        check(Posix.attrs_flags(mut attrs, if std.os.target() is .MacOs { SPAWN_SETSIGDEF | SPAWN_CLOEXEC_DEFAULT } else { SPAWN_SETSIGDEF }))?
+        let pid = std.sys.SpawnPid { value: 0 }
+        let code: i32 = search(mut pid, actions, attrs, argv)
+        let _ = Posix.actions_destroy(mut actions)
+        let _ = Posix.attrs_destroy(mut attrs)
+        check(code)?
+        shut(mut pipes[0].read)
+        shut(mut pipes[1].write)
+        shut(mut pipes[2].write)
+        Child {
+            k: 0, pid: pid.value, input: pipes[0].write, out: pipes[1].read, err: pipes[2].read,
+            data: std.bytes.Bytes.new(), sent: 0, out_data: std.bytes.Bytes.new(), err_data: std.bytes.Bytes.new(),
+            max: 0, until: 0, check: NEVER, pause: 100000
+        }
+    } catch {
+        e => {
+            for i in 0..3 {
+                shut(mut pipes[i].read)
+                shut(mut pipes[i].write)
+            }
+            fail e
+        }
+    }
+}
+
+priv fn check(code: i32) fails { std.os.Errno } { if code != 0 { fail std.os.Errno { code } } }
+
+/// Finds the program in PATH and starts it.
+priv fn search(mut pid: std.sys.SpawnPid, actions: std.sys.SpawnActions, attrs: std.sys.SpawnAttrs, argv: Vec<str>) -> i32 needs { Posix, std.sys.ProcSys, std.sys.Env } {
+    let envp: Vec<str> = []
+    for e in std.sys.Env.vars_bytes() {
+        envp.push("${std.text.from_utf8_lossy(e.key.view_of())}=${std.text.from_utf8_lossy(e.value.view_of())}")
+    }
+    let name: str = argv[0].clone()
+    if name == "" { return std.os.ENOENT }
+    if name.contains("/") { return start_child(mut pid, name, actions, attrs, argv, envp) }
+    let code: i32 = std.os.ENOENT
+    for dir in (std.sys.Env.var("PATH") ?? "/usr/bin:/bin").split(":") {
+        let full: str = if dir == "" { "./${name}" } else { "${dir}/${name}" }
+        if full.len() >= 1024 { return std.os.ENAMETOOLONG }
+        let got: i32 = start_child(mut pid, full, actions, attrs, argv, envp)
+        if got == std.os.ENOENT || got == std.os.ENOTDIR || got == std.os.ELOOP || got == std.os.ENAMETOOLONG { continue }
+        if got == std.os.EACCES {
+            if exists(full) { code = got }
+            continue
+        }
+        if got != 0 && !exists(full) { continue }
+        return got
+    }
+    code
+}
+
+/// posix_spawnp on macOS hands a file that is not executable code to a shell.
+/// Bend promises no shell, so such a file is refused first.
+priv fn start_child(mut pid: std.sys.SpawnPid, name: str, actions: std.sys.SpawnActions, attrs: std.sys.SpawnAttrs, argv: Vec<str>, envp: Vec<str>) -> i32 needs { Posix, std.sys.ProcSys } {
+    if std.os.target() is .MacOs && is_plain_text(name) { return ENOEXEC }
+    std.sys.ProcSys.spawn_attrs(mut pid, name, .Some(actions), .Some(attrs), argv, envp) catch { std.os.Errno { code } => code }
+}
+
+/// True for an executable file that the kernel has no loader for.
+priv fn is_plain_text(name: str) -> bool needs { Posix } {
+    let path: Path = path_of(std.bytes.of_str(name)) ?? return false
+    if Posix.access(path, 1) != 0 { return false }
+    let fd: i32 = Posix.open(path, std.os.O_RDONLY, 0) catch { std.os.Errno { .. } => return false }
+    let head: Vec<u8> = [0, 0, 0, 0]
+    let n: i64 = try {
+        let room = head.slice_mut(0, 4)
+        Posix.read(fd, mut room)?
+    } catch { std.os.Errno { .. } => 4 }
+    let _ = Posix.close(fd)
+    if n < 4 { return n >= 0 && !(n >= 2 && head[0] == 35 && head[1] == 33) }
+    let magic: u64 = (head[0].to_u64() << 24) | (head[1].to_u64() << 16) | (head[2].to_u64() << 8) | head[3].to_u64()
+    // a script, or one of the three Mach-O headers in use
+    !((magic >> 16) == 0x2321 || magic == 0xCFFAEDFE || magic == 0xCAFEBABE || magic == 0xCAFEBABF)
+}
+
+priv fn exists(name: str) -> bool needs { Posix } {
+    let path: Path = path_of(std.bytes.of_str(name)) ?? return false
+    let st = std.sys.CStat { words: [0; 18] }
+    let _ = Posix.stat(path, mut st) catch { std.os.Errno { .. } => return false }
+    true
+}
+
+pub fn Child.watch(c: Child, mut w: Watch) needs { Sys } {
+    w.add(c.input, true)
+    w.add(c.out, false)
+    w.add(c.err, false)
+}
+
+/// When this child needs a look even if none of its pipes is ready.
+pub fn Child.next(c: Child) -> u64 { if c.check < c.until { c.check } else { c.until } }
+
+/// Moves data between the child and its pipes. None while it runs, else the
+/// answer for Bend.
+pub fn Child.go(m: Mem, mut l: Lane, mut c: Child, w: Watch) -> Option<u64> needs { Sys, Posix, std.sys.Clock } {
+    let bits: i32 = try {
+        if w.has(c.input, true) { feed(mut c)? }
+        if w.has(c.out, false) && drain_pipe(c.out, mut c.out_data, c.max - c.err_data.len())? { shut(mut c.out) }
+        if w.has(c.err, false) && drain_pipe(c.err, mut c.err_data, c.max - c.out_data.len())? { shut(mut c.err) }
+        let now: u64 = std.sys.Clock.now()
+        if c.out < 0 && c.err < 0 {
+            let status = std.sys.SpawnStatus { value: 0 }
+            let got: i32 = Posix.waitpid(c.pid, mut status, NO_HANG)?
+            if got == c.pid {
+                c.pid = -1
+                return .Some(ended(m, mut l, mut c, status.value))
+            }
+            c.check = now + c.pause
+            c.pause = if c.pause * 2 < MAX_CHECK { c.pause * 2 } else { MAX_CHECK }
+        }
+        if now >= c.until { std.os.ETIMEDOUT } else { 0 }
+    } catch { std.os.Errno { code } => if code == std.os.EINTR { 0 } else { code } }
+    if bits == 0 { return .None }
+    c.stop()
+    .Some(fail_with(m, mut l, bits))
+}
+
+/// Kills the child and closes its pipes.
+pub fn Child.stop(mut c: Child) needs { Posix } {
+    if c.pid > 0 {
+        let _ = Posix.kill(c.pid, SIGKILL)
+        let status = std.sys.SpawnStatus { value: 0 }
+        loop {
+            let got: i32 = Posix.waitpid(c.pid, mut status, 0) catch { std.os.Errno { code } => { if code == std.os.EINTR { continue }; 0i32 } }
+            if got >= 0 { break }
+        }
+    }
+    shut(mut c.input)
+    shut(mut c.out)
+    shut(mut c.err)
+}
+
+/// Done{(status, (out, err))}.
+priv fn ended(m: Mem, mut l: Lane, mut c: Child, bits: i32) -> u64 needs { Sys, Posix } {
+    shut(mut c.input)
+    let status: u64 = match std.sys.wait_exit(bits) {
+        .Code { code } => code.to_u64(),
+        .Signal { number } => 128 + number.to_u64(),
+        _ => 1
+    }
+    let out: u64 = data_of(m, mut l, c.out_data.view_of(), false)
+    let err: u64 = data_of(m, mut l, c.err_data.view_of(), false)
+    let texts: u64 = pair(m, mut l, out, err)
+    let all: u64 = pair(m, mut l, status, texts)
+    box(m, mut l, DONE, all)
+}
+
+priv fn feed(mut c: Child) needs { Posix } fails { std.os.Errno } {
+    let end: u64 = if c.data.len() - c.sent < PROCESS_CHUNK { c.data.len() } else { c.sent + PROCESS_CHUNK }
+    let n: i64 = Posix.put(c.input, c.data.view_range(c.sent, end)) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EAGAIN || code == std.os.EINTR { return }
+            if code == std.os.EPIPE {
+                shut(mut c.input)
+                return
+            }
+            fail std.os.Errno { code }
+        }
+    }
+    c.sent += n.to_u64()
+    if c.sent == c.data.len() { shut(mut c.input) }
+}
+
+/// Reads what is there. True at the end of the output.
+priv fn drain_pipe(fd: i32, mut into: std.bytes.Bytes, max: u64) -> bool needs { Posix } fails { std.os.Errno } {
+    let got: u64 = into.len()
+    into.resize(got + PROCESS_CHUNK, 0)
+    let n: i64 = try {
+        let room = into.slice_mut(got, got + PROCESS_CHUNK)
+        Posix.read(fd, mut room)?
+    } catch {
+        std.os.Errno { code } => {
+            into.truncate(got)
+            if code == std.os.EAGAIN || code == std.os.EINTR { return false }
+            fail std.os.Errno { code }
+        }
+    }
+    into.truncate(got + n.to_u64())
+    if into.len() > max { fail std.os.Errno { code: std.os.EFBIG } }
+    n == 0
+}

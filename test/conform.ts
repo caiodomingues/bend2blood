@@ -43,13 +43,15 @@ function run(cmd: string[], cwd: string, seconds: number): Promise<{ code: numbe
   });
 }
 
+/** The way Bend's own tests compare output. */
+const trimmed = (s: string) => s.replace(/[ \t]+$/gm, "").trim();
 const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replace(/\s+/g, " ").slice(0, 140);
 
 async function check(name: string, dir: string, flags = values.release ? [] : ["--debug"]): Promise<Result> {
   const own = name.startsWith(OWN + "/");
   const file = path.join(own ? import.meta.dir : TESTS, name + ".bend");
   const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
-  const want = lines.map((l) => l.slice(2)).join("\n");
+  const want = trimmed(lines.map((l) => l.slice(2)).join("\n"));
   if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
   const result = (status: Status, detail = ""): Result => ({ name, status, detail: brief(detail) });
 
@@ -66,7 +68,7 @@ async function check(name: string, dir: string, flags = values.release ? [] : ["
     if (r.out.includes("nodes leaked")) return result("leak", r.out);
     // debug builds never reuse memory, so a long program may need a normal one
     if (r.out.includes("out of memory") && flags.length > 0) return check(name, dir, []);
-    const got = (r.out.replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
+    const got = trimmed(r.out.trim() + (r.code === 0 ? "" : `\nexit ${r.code}`));
     if (got !== want) return result("diff", [...args, `got ${brief(got)}, want ${brief(want)}`].join(" "));
   }
   return result("pass");

@@ -280,13 +280,13 @@ ${p.defs.map(fn).join("\n\n")}
 
 ${dispatch()}
 ${forks ? WORK : ""}
-fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { rt.Sys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { ${SERVICES} } fails { std.sys.IoError } {
 ${run()}
 }
 
 @c_fn("bend_main")
 priv fn bend_main(_arg: u64) -> u64 {
-provide { rt.Sys, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live, std.os.Libc } {
+provide { rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live, std.os.Libc } {
 let m = rt.Mem.new(${opts.debug ? DEBUG_WORDS : HEAP_WORDS}, ${opts.debug}, rt.thread_option(${forks ? "std.os.cpu_count()" : "1"}))
 let l = rt.open_thread(m, 0)
 ${forks ? `let status: u8 = 0
@@ -316,7 +316,7 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
 }
 `;
   const files = new Map([
-    ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n    entry: "${name}.main"\n    ffi: Ffi { symbols: ${JSON.stringify([...rt.symbols, "bend_main"])} }\n}\n`],
+    ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n    entry: "${name}.main"\n    ffi: Ffi { symbols: ${JSON.stringify([...rt.symbols, "bend_main", "bend_open"])} }\n}\n`],
     ["main.blood", text],
   ]);
   for (const [f, s] of rt.files) files.set(`rt/${f}`, s);
@@ -326,7 +326,8 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
 function quote(s: string): string {
   const out = [...s].map((c) => {
     const u = c.codePointAt(0)!;
-    if (c === '"' || c === "\\" || c === "$") return "\\" + c;
+    if (c === "$") return "$$";
+    if (c === '"' || c === "\\") return "\\" + c;
     if (c === "\n") return "\\n";
     return u < 32 || u === 127 ? `\\u{${u.toString(16)}}` : c;
   });
@@ -349,6 +350,9 @@ function depth(b: Body<"owned">): number {
 const fork = (a: number, b: number) => a === b ? a + 1 : Math.max(a, b);
 
 /** What each thread does with jobs. It calls apply, so it cannot live in rt. */
+/** What running effects may need. */
+const SERVICES = "rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random";
+
 const WORK = `
 fn take_job(m: rt.Mem, mut l: rt.Lane) -> bool needs { rt.Sys } {
 let job: u64 = rt.steal(m, l)

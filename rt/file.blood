@@ -1,0 +1,422 @@
+namespace rt
+
+const LINE_CHUNK: u64 = 16384
+/// What a pipe that select calls writable takes without blocking.
+const PIPE_CHUNK: u64 = 512
+const MAX_READ: u64 = 2147483647
+const SEEK_SET: i32 = 0
+const SEEK_CUR: i32 = 1
+
+/// What File.read_line read past its line. It belongs to the handle: other
+/// reads take it first, and a write or a close gives it back to the file.
+pub struct Line { fd: i32, at: u64, data: std.bytes.Bytes }
+
+/// File kinds from st_mode.
+const KIND: i64 = 61440
+const FIFO: i64 = 4096
+const CHARS: i64 = 8192
+const SOCKET: i64 = 49152
+
+priv fn kind_waits(st: std.sys.CStat) -> bool {
+    let n: std.sys.StatLayout = std.sys.stat_layout()
+    let kind: i64 = (st.words[n.mode_at] >> n.mode_shift) & KIND
+    kind == FIFO || kind == CHARS || kind == SOCKET
+}
+
+priv fn empty_stat() -> std.sys.CStat { std.sys.CStat { words: [0; 18] } }
+
+/// True for a pipe or a terminal, where a read or a write may block. Files on
+/// disk never do for long.
+priv fn may_block(fd: i32) -> bool needs { Posix } {
+    let st = empty_stat()
+    let _ = Posix.fstat(fd, mut st) catch { std.os.Errno { .. } => return false }
+    kind_waits(st)
+}
+
+priv fn is_fifo(path: Path) -> bool needs { Posix } {
+    let st = empty_stat()
+    let _ = Posix.stat(path, mut st) catch { std.os.Errno { .. } => return false }
+    let n: std.sys.StatLayout = std.sys.stat_layout()
+    ((st.words[n.mode_at] >> n.mode_shift) & KIND) == FIFO
+}
+
+priv fn mode_flags(mode: [u8]) -> i32 {
+    if mode == b"r" { return std.os.O_RDONLY }
+    if mode == b"r+" { return std.os.O_RDWR }
+    if mode == b"w" { return std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC }
+    if mode == b"a" { return std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND }
+    if mode == b"x" { return std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL }
+    -1
+}
+
+pub fn eff_file_open(m: Mem, mut l: Lane, mut io: Loop, path: u64, mode: u64, k: u64) -> u64 needs { Sys, Posix, Opener, Threads } {
+    let name = take_text(m, mut l, path)
+    open_file(m, mut l, mut io, name.view_of(), true, mode, k)
+}
+
+pub fn eff_file_open_bytes(m: Mem, mut l: Lane, mut io: Loop, path: u64, mode: u64, k: u64) -> u64 needs { Sys, Posix, Opener, Threads } {
+    let fits: bool = all_bytes(m, path)
+    let name = take_bytes(m, mut l, path)
+    open_file(m, mut l, mut io, name.view_of(), fits, mode, k)
+}
+
+priv fn open_file(m: Mem, mut l: Lane, mut io: Loop, name: [u8], fits: bool, mode: u64, k: u64) -> u64 needs { Sys, Posix, Opener, Threads } {
+    let how = take_text(m, mut l, mode)
+    let flags: i32 = mode_flags(how.view_of())
+    if !fits { return fail_with(m, mut l, std.os.EINVAL) }
+    if has_nul(name) { return fail_with(m, mut l, EILSEQ) }
+    if flags < 0 { return fail_with(m, mut l, std.os.EINVAL) }
+    let path: Path = match path_of(name) {
+        .Some(p) => p,
+        .None => { return fail_with(m, mut l, std.os.ENAMETOOLONG) }
+    }
+    let _ = Posix.signal(13, 1)
+    if flags != std.os.O_RDWR && is_fifo(path) {
+        let reply: i32 = open_apart(path, flags) catch { std.os.Errno { code } => return fail_with(m, mut l, code) }
+        return io.wait(Wait.new(.Open, k, reply.to_u64(), false))
+    }
+    let fd: i32 = retry_open(path, flags) catch { std.os.Errno { code } => return fail_with(m, mut l, code) }
+    io.drop_line(fd)
+    box(m, mut l, DONE, fd.to_u64())
+}
+
+priv fn retry_open(path: Path, flags: i32) -> i32 needs { Posix } fails { std.os.Errno } {
+    loop {
+        return Posix.open(path, flags, 420) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                fail std.os.Errno { code }
+            }
+        }
+    }
+}
+
+// Opening a FIFO blocks until it has another end, and nothing can wait for
+// that but a thread. The thread shares no memory with the program: it reads
+// the request from one pipe and writes the answer to another.
+
+pub extern service Opener { @c_symbol("bend_open") fn entry() -> std.ffi.CFn<u64>; }
+
+/// Starts opening path, and answers where the result can be read.
+priv fn open_apart(path: Path, flags: i32) -> i32 needs { Posix, Opener, Threads } fails { std.os.Errno } {
+    let ask = Pipe { read: 0, write: 0 }
+    let reply = Pipe { read: 0, write: 0 }
+    let _ = Posix.pipe(mut ask)?
+    let _ = Posix.pipe(mut reply)?
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(flags.to_u32())
+    for b in path.bytes {
+        if b == 0 { break }
+        out.push_byte(b)
+    }
+    let _ = Posix.put(ask.write, out.view_of())?
+    let _ = Posix.close(ask.write)
+    let ends: u64 = (ask.read.to_u64() << 32) | reply.write.to_u64()
+    if !start_apart(Opener.entry(), ends) { fail std.os.Errno { code: std.os.EAGAIN } }
+    reply.read
+}
+
+@c_fn("bend_open")
+priv fn bend_open(ends: u64) -> u64 {
+    provide { Posix } {
+        let ask: i32 = (ends >> 32).to_i32()
+        let reply: i32 = (ends & 0xFFFFFFFF).to_i32()
+        let data = std.bytes.Bytes.zeroed(4101)
+        let n: u64 = read_some(ask, mut data, 0, 4101) catch { std.os.Errno { .. } => 0 }
+        let _ = Posix.close(ask)
+        let flags: i32 = data.byte(0).to_i32() | (data.byte(1).to_i32() << 8) | (data.byte(2).to_i32() << 16)
+        let path = Path { bytes: [0; 4097] }
+        for i in 4..n { path.bytes[i - 4] = data.byte(i) }
+        let out = std.bytes.Bytes.new()
+        try {
+            let fd: i32 = retry_open(path, flags)?
+            out.push_u32_le(fd.to_u32())
+            out.push_u32_le(0)
+        } catch {
+            std.os.Errno { code } => {
+                out.push_u32_le(0)
+                out.push_u32_le(code.to_u32())
+            }
+        }
+        let _ = Posix.put(reply, out.view_of()) catch { std.os.Errno { .. } => 0 }
+        let _ = Posix.close(reply)
+    }
+    0
+}
+
+pub fn go_open(m: Mem, mut l: Lane, mut io: Loop, w: Wait) -> u64 needs { Sys, Posix } {
+    let data = std.bytes.Bytes.zeroed(8)
+    let n: u64 = read_some(w.fd, mut data, 0, 8) catch { std.os.Errno { .. } => 0 }
+    let _ = Posix.close(w.fd)
+    if n != 8 { return fail_with(m, mut l, std.os.EIO) }
+    let fd: i32 = data.byte(0).to_i32() | (data.byte(1).to_i32() << 8)
+    let code: i32 = data.byte(4).to_i32() | (data.byte(5).to_i32() << 8)
+    if code != 0 { return fail_with(m, mut l, code) }
+    io.drop_line(fd)
+    box(m, mut l, DONE, fd.to_u64())
+}
+
+/// One read into data[from..to], made again after a signal.
+priv fn read_some(fd: i32, mut data: std.bytes.Bytes, from: u64, to: u64) -> u64 needs { Posix } fails { std.os.Errno } {
+    loop {
+        let room = data.slice_mut(from, to)
+        let n: i64 = Posix.read(fd, mut room) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                fail std.os.Errno { code }
+            }
+        }
+        return n.to_u64()
+    }
+}
+
+priv fn cap(max: u64) -> u64 { if max < MAX_READ { max } else { MAX_READ } }
+
+pub fn eff_file_read(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.Read, k, fd, false)
+    w.max = cap(max)
+    read_first(m, mut l, mut io, move w)
+}
+
+pub fn eff_file_read_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.Read, k, fd, false)
+    w.max = cap(max)
+    w.bytes = true
+    read_first(m, mut l, mut io, move w)
+}
+
+priv fn read_first(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix } {
+    let _ = io.take_line(mut w, false)
+    go_read(m, mut l, mut io, move w)
+}
+
+/// Reads until it has max bytes or the file ends. An error after some bytes
+/// answers those, since a pipe has already given them up.
+pub fn go_read(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix } {
+    let blocks: bool = may_block(w.fd)
+    loop {
+        let got: u64 = w.data.len()
+        if got > 0 && got == w.max { break }
+        if blocks && !ready_now(w.fd, false) { return io.wait(move w) }
+        let want: u64 = if w.max - got < CHUNK_BYTES { w.max - got } else { CHUNK_BYTES }
+        w.data.resize(got + want, 0)
+        let n: u64 = read_some(w.fd, mut w.data, got, got + want) catch {
+            std.os.Errno { code } => {
+                w.data.truncate(got)
+                if got > 0 { break }
+                let r: u64 = fail_with(m, mut l, code)
+                return Wait.answer(m, mut l, w, r)
+            }
+        }
+        w.data.truncate(got + n)
+        if n == 0 { break }
+    }
+    read_done(m, mut l, w)
+}
+
+priv fn read_done(m: Mem, mut l: Lane, w: Wait) -> u64 needs { Sys } {
+    let data: u64 = data_of(m, mut l, w.data.view_of(), w.bytes)
+    let r: u64 = box(m, mut l, DONE, data)
+    Wait.answer(m, mut l, w, r)
+}
+
+pub fn eff_file_read_line(m: Mem, mut l: Lane, mut io: Loop, fd: u64, max: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.ReadLine, k, fd, false)
+    w.max = cap(max)
+    // a read of nothing still has to fail on a handle that cannot be read
+    if max == 0 { return go_read(m, mut l, mut io, move w) }
+    go_read_line(m, mut l, mut io, move w)
+}
+
+pub fn go_read_line(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix } {
+    loop {
+        if io.take_line(mut w, true) || w.data.len() == w.max { break }
+        if may_block(w.fd) && !ready_now(w.fd, false) { return io.wait(move w) }
+        let more = std.bytes.Bytes.zeroed(LINE_CHUNK)
+        let n: u64 = read_some(w.fd, mut more, 0, LINE_CHUNK) catch {
+            std.os.Errno { code } => {
+                if w.data.len() > 0 { break }
+                let r: u64 = fail_with(m, mut l, code)
+                return Wait.answer(m, mut l, w, r)
+            }
+        }
+        if n == 0 { break }
+        more.truncate(n)
+        io.keep_line(w.fd, move more)
+    }
+    read_done(m, mut l, w)
+}
+
+priv fn line_of(io: Loop, fd: i32) -> Option<u64> {
+    for i in 0..io.lines.len() { if io.lines[i].fd == fd { return .Some(i) } }
+    .None
+}
+
+pub fn Loop.drop_line(mut io: Loop, fd: i32) {
+    if line_of(io, fd) is .Some(i) { let _ = io.lines.swap_remove(i) catch { std.NotFound { .. } => return } }
+}
+
+priv fn Loop.keep_line(mut io: Loop, fd: i32, move data: std.bytes.Bytes) {
+    io.drop_line(fd)
+    io.lines.push(Line { fd, at: 0, data: move data })
+}
+
+/// Moves kept bytes into w, up to its max, or to the end of a line if `line`.
+/// True if it reached the end of one.
+priv fn Loop.take_line(mut io: Loop, mut w: Wait, line: bool) -> bool {
+    let i: u64 = match line_of(io, w.fd) {
+        .Some(i) => i,
+        .None => { return false }
+    }
+    let from: u64 = io.lines[i].at
+    let end: u64 = io.lines[i].data.len()
+    if end - from > w.max - w.data.len() { end = from + w.max - w.data.len() }
+    let whole: bool = false
+    if line {
+        for j in from..end {
+            if io.lines[i].data.byte(j) == 10 {
+                end = j + 1
+                whole = true
+                break
+            }
+        }
+    }
+    w.data.push_bytes(io.lines[i].data.view_range(from, end))
+    io.lines[i].at = end
+    whole
+}
+
+/// Moves the position of a file back to what the program has read, and drops
+/// the bytes kept past it. A pipe or a terminal cannot go back and keeps them.
+/// Answers 0 or the error.
+priv fn give_line_back(mut io: Loop, fd: i32) -> i32 needs { Posix } {
+    let i: u64 = match line_of(io, fd) {
+        .Some(i) => i,
+        .None => { return 0 }
+    }
+    let left: i64 = (io.lines[i].data.len() - io.lines[i].at).to_i64()
+    if left == 0 || Posix.isatty(fd) == 1 { return 0 }
+    let at: i64 = Posix.lseek(fd, 0, SEEK_CUR) catch { std.os.Errno { .. } => return 0 }
+    if at < left { return 0 }
+    let now: i64 = Posix.lseek(fd, at - left, SEEK_SET) catch { std.os.Errno { code } => return code }
+    if now == at - left { io.drop_line(fd) }
+    0
+}
+
+pub fn eff_file_read_at(m: Mem, mut l: Lane, fd: u64, at: u64, max: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.Read, 0, fd, false)
+    w.bytes = true
+    loop {
+        let got: u64 = w.data.len()
+        let left: u64 = cap(max) - got
+        if got > 0 && left == 0 { break }
+        let want: u64 = if left < CHUNK_BYTES { left } else { CHUNK_BYTES }
+        w.data.resize(got + want, 0)
+        let n: i64 = try {
+            let room = w.data.slice_mut(got, got + want)
+            Posix.pread(w.fd, mut room, (at + got).to_i64())?
+        } catch {
+            std.os.Errno { code } => {
+                w.data.truncate(got)
+                if code == std.os.EINTR { continue }
+                if got > 0 { break }
+                let r: u64 = fail_with(m, mut l, code)
+                return Wait.answer(m, mut l, w, r)
+            }
+        }
+        w.data.truncate(got + n.to_u64())
+        if n == 0 { break }
+    }
+    read_done(m, mut l, w)
+}
+
+pub fn eff_file_size(m: Mem, mut l: Lane, fd: u64) -> u64 needs { Sys, Posix } {
+    let st = empty_stat()
+    let r: u64 = try {
+        let _ = Posix.fstat(fd.to_i32(), mut st)?
+        let size: i64 = st.words[std.sys.stat_layout().size_at]
+        if size > 4294967295 { fail std.os.Errno { code: EOVERFLOW } }
+        box(m, mut l, DONE, size.to_u64())
+    } catch { std.os.Errno { code } => fail_with(m, mut l, code) }
+    pair(m, mut l, fd, r)
+}
+
+pub fn eff_file_write(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.Write, k, fd, true)
+    w.data = take_text(m, mut l, data)
+    write_first(m, mut l, mut io, move w)
+}
+
+pub fn eff_file_write_bytes(m: Mem, mut l: Lane, mut io: Loop, fd: u64, data: u64, k: u64) -> u64 needs { Sys, Posix } {
+    let w = Wait.new(.Write, k, fd, true)
+    let fits: bool = all_bytes(m, data)
+    w.data = take_bytes(m, mut l, data)
+    if !fits {
+        let r: u64 = fail_with(m, mut l, std.os.EINVAL)
+        return Wait.answer(m, mut l, w, r)
+    }
+    write_first(m, mut l, mut io, move w)
+}
+
+priv fn write_first(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix } {
+    let code: i32 = give_line_back(mut io, w.fd)
+    if code != 0 {
+        let r: u64 = fail_with(m, mut l, code)
+        return Wait.answer(m, mut l, w, r)
+    }
+    go_write(m, mut l, mut io, move w)
+}
+
+pub fn go_write(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix } {
+    let blocks: bool = may_block(w.fd)
+    while w.at < w.data.len() {
+        if blocks && !ready_now(w.fd, true) { return io.wait(move w) }
+        let end: u64 = if blocks && w.data.len() - w.at > PIPE_CHUNK { w.at + PIPE_CHUNK } else { w.data.len() }
+        let n: i64 = Posix.put(w.fd, w.data.view_range(w.at, end)) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                let r: u64 = fail_with(m, mut l, code)
+                return Wait.answer(m, mut l, w, r)
+            }
+        }
+        if n == 0 {
+            let r: u64 = fail_with(m, mut l, std.os.EIO)
+            return Wait.answer(m, mut l, w, r)
+        }
+        w.at += n.to_u64()
+    }
+    let r: u64 = box(m, mut l, DONE, UNIT)
+    Wait.answer(m, mut l, w, r)
+}
+
+pub fn eff_file_write_at(m: Mem, mut l: Lane, mut io: Loop, fd: u64, at: u64, list: u64, _k: u64) -> u64 needs { Sys, Posix } {
+    let hand: i32 = fd.to_i32()
+    let fits: bool = all_bytes(m, list)
+    let data = take_bytes(m, mut l, list)
+    let r: u64 = try {
+        if !fits || appends(hand) { fail std.os.Errno { code: std.os.EINVAL } }
+        let back: i32 = give_line_back(mut io, hand)
+        if back != 0 { fail std.os.Errno { code: back } }
+        let done: u64 = 0
+        while done < data.len() {
+            let n: i64 = Posix.pwrite(hand, data.view_range(done, data.len()), (at + done).to_i64()) catch {
+                std.os.Errno { code } => {
+                    if code == std.os.EINTR { continue }
+                    fail std.os.Errno { code }
+                }
+            }
+            if n == 0 { fail std.os.Errno { code: std.os.EIO } }
+            done += n.to_u64()
+        }
+        box(m, mut l, DONE, UNIT)
+    } catch { std.os.Errno { code } => fail_with(m, mut l, code) }
+    pair(m, mut l, fd, r)
+}
+
+pub fn eff_file_close(_m: Mem, mut _l: Lane, mut io: Loop, fd: u64, _k: u64) -> u64 needs { Posix } {
+    let hand: i32 = fd.to_i32()
+    let _ = give_line_back(mut io, hand)
+    io.drop_line(hand)
+    let _ = Posix.close(hand)
+    UNIT
+}

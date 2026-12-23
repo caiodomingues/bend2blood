@@ -1,0 +1,128 @@
+namespace rt
+
+/// A path with its NUL. Bend paths may be any bytes, so they cannot be a str.
+@repr(C)
+pub struct Path { bytes: [u8; 4097] }
+
+/// An fd_set, one bit per descriptor, with room for macOS's limit of 10240.
+@repr(C)
+pub struct FdSet { words: [u64; 160] }
+const MAX_FD: u64 = 10240
+
+@repr(C) @derive(Copy)
+pub struct TimeVal { seconds: i64, micros: i64 }
+
+@repr(C) @derive(Copy)
+pub struct Pipe { read: i32, write: i32 }
+
+/// The system calls behind Bend's file, network and process effects.
+pub extern service Posix {
+    fn open(path: Path, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open";
+    fn close(fd: i32) -> i32 = "close";
+    fn read(fd: i32, mut into: [u8]) -> i64 fails { std.os.Errno } = "read";
+    fn pread(fd: i32, mut into: [u8], at: i64) -> i64 fails { std.os.Errno } = "pread";
+    fn put(fd: i32, data: [u8]) -> i64 fails { std.os.Errno } = "write";
+    fn pwrite(fd: i32, data: [u8], at: i64) -> i64 fails { std.os.Errno } = "pwrite";
+    fn lseek(fd: i32, at: i64, from: i32) -> i64 fails { std.os.Errno } = "lseek";
+    fn access(path: Path, how: i32) -> i32 = "access";
+    fn isatty(fd: i32) -> i32 = "isatty";
+    fn fstat(fd: i32, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "fstat";
+    fn stat(path: Path, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
+    fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl";
+    fn select(top: i32, mut reads: FdSet, mut writes: FdSet, errors: u64, mut wait: TimeVal) -> i32 fails { std.os.Errno } = "select";
+    fn socket(domain: i32, kind: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket";
+    fn bind(fd: i32, at: std.os.SockAddrIn, len: u32) -> i32 fails { std.os.Errno } = "bind";
+    fn listen(fd: i32, backlog: i32) -> i32 fails { std.os.Errno } = "listen";
+    fn accept(fd: i32, mut at: std.os.SockAddrIn, mut len: std.os.SockLen) -> i32 fails { std.os.Errno } = "accept";
+    fn connect(fd: i32, at: std.os.SockAddrIn, len: u32) -> i32 fails { std.os.Errno } = "connect";
+    fn setsockopt(fd: i32, level: i32, name: i32, value: std.os.SockOpt, len: u32) -> i32 fails { std.os.Errno } = "setsockopt";
+    fn getsockopt(fd: i32, level: i32, name: i32, mut value: std.os.SockValue, mut len: std.os.SockLen) -> i32 fails { std.os.Errno } = "getsockopt";
+    fn send(fd: i32, data: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send";
+    fn recv(fd: i32, mut into: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv";
+    fn sendto(fd: i32, data: [u8], flags: i32, at: std.os.SockAddrIn, len: u32) -> i64 fails { std.os.Errno } = "sendto";
+    fn recvfrom(fd: i32, mut into: [u8], flags: i32, mut at: std.os.SockAddrIn, mut len: std.os.SockLen) -> i64 fails { std.os.Errno } = "recvfrom";
+    fn signal(sig: i32, handler: u64) -> u64 = "signal";
+    fn pipe(mut ends: Pipe) -> i32 fails { std.os.Errno } = "pipe";
+    fn actions_init(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_init";
+    fn actions_destroy(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_destroy";
+    fn actions_dup(mut actions: std.sys.SpawnActions, from: i32, to: i32) -> i32 = "posix_spawn_file_actions_adddup2";
+    fn attrs_init(mut attrs: std.sys.SpawnAttrs) -> i32 = "posix_spawnattr_init";
+    fn attrs_destroy(mut attrs: std.sys.SpawnAttrs) -> i32 = "posix_spawnattr_destroy";
+    fn attrs_flags(mut attrs: std.sys.SpawnAttrs, flags: i16) -> i32 = "posix_spawnattr_setflags";
+    fn attrs_defaults(mut attrs: std.sys.SpawnAttrs, signals: std.sys.SigSet) -> i32 = "posix_spawnattr_setsigdefault";
+    fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 fails { std.os.Errno } = "waitpid";
+    fn kill(pid: i32, sig: i32) -> i32 = "kill";
+}
+
+/// Errors that std.os has no name for.
+pub const EILSEQ: i32 = if std.os.target() is .MacOs { 92 } else { 84 }
+pub const EOVERFLOW: i32 = if std.os.target() is .MacOs { 84 } else { 75 }
+
+const F_SETFD: i32 = 2
+const F_GETFL: i32 = 3
+const F_SETFL: i32 = 4
+const CLOEXEC: i32 = 1
+
+pub fn path_of(name: [u8]) -> Option<Path> {
+    if name.len() > 4096 { return .None }
+    let p = Path { bytes: [0; 4097] }
+    for i in 0..name.len() { p.bytes[i] = name[i] }
+    .Some(p)
+}
+
+pub fn no_wait(fd: i32) needs { Posix } fails { std.os.Errno } {
+    let flags: i32 = Posix.fcntl(fd, F_GETFL, 0)?
+    let _ = Posix.fcntl(fd, F_SETFL, flags | std.os.O_NONBLOCK)?
+}
+
+pub fn appends(fd: i32) -> bool needs { Posix } {
+    let flags: i32 = Posix.fcntl(fd, F_GETFL, 0) catch { std.os.Errno { .. } => 0 }
+    (flags & std.os.O_APPEND) != 0
+}
+
+pub fn close_on_exec(fd: i32) needs { Posix } fails { std.os.Errno } {
+    let _ = Posix.fcntl(fd, F_SETFD, CLOEXEC)?
+}
+
+/// Which descriptors to wait for.
+pub struct Watch { reads: FdSet, writes: FdSet, top: i32 }
+
+pub fn Watch.new() -> Watch { Watch { reads: FdSet { words: [0; 160] }, writes: FdSet { words: [0; 160] }, top: -1 } }
+
+/// Does nothing for a negative fd.
+pub fn Watch.add(mut w: Watch, fd: i32, out: bool) needs { Sys } {
+    if fd < 0 { return }
+    let i: u64 = fd.to_u64()
+    if i >= MAX_FD { stop(b"too many open files") }
+    let bit: u64 = 1u64 << (i % 64)
+    if out { w.writes.words[i / 64] |= bit } else { w.reads.words[i / 64] |= bit }
+    if fd > w.top { w.top = fd }
+}
+
+pub fn Watch.has(w: Watch, fd: i32, out: bool) -> bool {
+    if fd < 0 { return false }
+    let i: u64 = fd.to_u64()
+    let word: u64 = if out { w.writes.words[i / 64] } else { w.reads.words[i / 64] }
+    ((word >> (i % 64)) & 1) == 1
+}
+
+/// Waits at most ns, then keeps only what is ready. This is select because
+/// poll on macOS does not see the end of a FIFO.
+pub fn Watch.wait(mut w: Watch, ns: u64) needs { Sys, Posix } {
+    let us: u64 = (ns + 999) / 1000
+    let time = TimeVal { seconds: (us / 1000000).to_i64(), micros: (us % 1000000).to_i64() }
+    let _ = Posix.select(w.top + 1, mut w.reads, mut w.writes, 0, mut time) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EINTR { stop(b"the poller failed") }
+            w = Watch.new()
+            0i32
+        }
+    }
+}
+
+pub fn ready_now(fd: i32, out: bool) -> bool needs { Sys, Posix } {
+    let w = Watch.new()
+    w.add(fd, out)
+    w.wait(0)
+    w.has(fd, out)
+}

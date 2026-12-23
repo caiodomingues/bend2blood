@@ -42,10 +42,20 @@ pub struct Loop {
     priv chans: Vec<Chan>
     /// Computations that have not emitted yet.
     priv live: u64
+    /// Computations parked on a descriptor or on a child process.
+    waits: Vec<Wait>
+    children: Vec<Child>
+    lines: Vec<Line>
+    priv turns: u64
 }
 
+/// How often a busy loop looks at its descriptors, in turns.
+const LOOK: u64 = 64
+/// The longest single wait, since select has no portable "forever" here.
+const LONG_WAIT: u64 = 3600000000000
+
 pub fn Loop.new() -> Loop {
-    Loop { ready: std.VecDeque.new(), timers: [], pending: 0, waiters: [], spare: [], chans: [], live: 0 }
+    Loop { ready: std.VecDeque.new(), timers: [], pending: 0, waiters: [], spare: [], chans: [], live: 0, waits: [], children: [], lines: [], turns: 0 }
 }
 
 /// Queues f applied to x.
@@ -58,16 +68,81 @@ pub fn spawn(mut io: Loop, act: u64) {
 
 pub fn emitted(mut io: Loop) { io.live -= 1 }
 
+/// Parks w. Answers PARKED, for the effect to pass on.
+pub fn Loop.wait(mut io: Loop, move w: Wait) -> u64 {
+    io.waits.push(move w)
+    PARKED
+}
+
+priv fn watches(io: Loop) -> bool { io.waits.len() > 0 || io.children.len() > 0 }
+
 /// The next step to run, or None once every computation has emitted.
-pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys, std.sys.Clock } {
+pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys, Posix, std.sys.Clock } {
     loop {
         if io.timers.len() > 0 { fire(m, mut l, mut io) }
+        io.turns += 1
+        if io.turns % LOOK == 0 && watches(io) { look(m, mut l, mut io, 0) }
         if io.ready.pop_front() is .Some(r) { return .Some((r.f, r.x)) }
         if io.live == 0 { return .None }
-        if io.pending == 0 { stop(b"deadlock: every computation waits on a channel") }
+        if io.pending == 0 && !watches(io) { stop(b"deadlock: every computation waits on a channel") }
         let now: u64 = std.sys.Clock.now()
-        let at: u64 = io.timers[0].at
-        if at > now { std.sys.Clock.sleep(std.time.nanos(at - now)) }
+        let at: u64 = if io.timers.len() > 0 { io.timers[0].at } else { now + LONG_WAIT }
+        if watches(io) {
+            look(m, mut l, mut io, if at > now { at - now } else { 0 })
+        } else if at > now {
+            std.sys.Clock.sleep(std.time.nanos(at - now))
+        }
+    }
+}
+
+/// Waits at most ns for a descriptor, and resumes what can go on.
+priv fn look(m: Mem, mut l: Lane, mut io: Loop, ns: u64) needs { Sys, Posix, std.sys.Clock } {
+    let w = Watch.new()
+    let soon: u64 = NEVER
+    for x in io.waits {
+        w.add(x.fd, x.out)
+        if x.until < soon { soon = x.until }
+    }
+    for c in io.children {
+        c.watch(mut w)
+        if c.next() < soon { soon = c.next() }
+    }
+    let now: u64 = std.sys.Clock.now()
+    let left: u64 = if soon > now { soon - now } else { 0 }
+    w.wait(if left < ns { left } else { ns })
+    let after: u64 = std.sys.Clock.now()
+    let waits: Vec<Wait> = std.mem.take(mut io.waits)
+    for x in move waits {
+        if w.has(x.fd, x.out) || x.until <= after {
+            let k: u64 = x.k
+            let r: u64 = go_on(m, mut l, mut io, move x)
+            if r != PARKED { queue(mut io, k, r) }
+        } else {
+            io.waits.push(move x)
+        }
+    }
+    let children: Vec<Child> = std.mem.take(mut io.children)
+    for c in move children {
+        let child: Child = move c
+        match Child.go(m, mut l, mut child, w) {
+            .Some(r) => queue(mut io, child.k, r)
+            .None => io.children.push(move child)
+        }
+    }
+}
+
+priv fn go_on(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
+    match w.op {
+        .Accept => go_accept(m, mut l, mut io, move w)
+        .Connect => go_connect(m, mut l, w)
+        .Recv => go_recv(m, mut l, mut io, move w)
+        .Send => go_send(m, mut l, mut io, move w)
+        .RecvFrom => go_recv_from(m, mut l, mut io, move w)
+        .SendTo => go_send_to(m, mut l, mut io, move w)
+        .Open => go_open(m, mut l, mut io, w)
+        .Read => go_read(m, mut l, mut io, move w)
+        .ReadLine => go_read_line(m, mut l, mut io, move w)
+        .Write => go_write(m, mut l, mut io, move w)
     }
 }
 
@@ -115,6 +190,8 @@ priv fn add_timer(mut io: Loop, ms: u64, k: u64, waiter: u64) needs { std.sys.Cl
 
 /// Frees what parked computations still hold when the program ends early.
 pub fn drain(m: Mem, mut l: Lane, mut io: Loop) needs { Sys } {
+    for w in io.waits { sink(m, mut l, w.k) }
+    for c in io.children { sink(m, mut l, c.k) }
     while io.ready.pop_front() is .Some(r) {
         sink(m, mut l, r.f)
         if r.x != START { sink(m, mut l, r.x) }
