@@ -74,7 +74,11 @@ namespace rt
 // bend F32.atan2 03fb3fe9
 @inline pub fn op_f32_atan2(a: f32, b: f32) -> f32 needs { Sys } { Sys.atan2(a.to_f64(), b.to_f64()).to_f32() }
 // bend F32.mod 03fb3fe9
-@inline pub fn op_f32_mod(a: f32, b: f32) -> f32 needs { Sys } { Sys.fmod(a.to_f64(), b.to_f64()).to_f32() }
+@inline pub fn op_f32_mod(a: f32, b: f32) -> f32 needs { Sys } {
+    // LLVM miscompiles fmod by a NaN that it knows
+    if b != b { return b }
+    Sys.fmod(a.to_f64(), b.to_f64()).to_f32()
+}
 
 // bend F32.show f73722ba
 pub fn op_f32_show(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { text(m, mut l, f32_text(f32_of(a))) }

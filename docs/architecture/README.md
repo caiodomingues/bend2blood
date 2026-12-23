@@ -73,6 +73,7 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 - Bend's proofs hold for the Bend program. This compiler and its runtime are not verified, so the guarantee does not extend to the binary.
 - Tail calls between different defs are jumps only when LLVM makes them so. Defs with very different numbers of parameters that call each other for millions of steps can run out of stack.
 - After `Array.fork`, a plain read or write that races with a write to the same cell is undefined when cells hold nodes. Bend has atomics for `U32` and `F32` cells only.
+- A `Word` fits in one value, so a program that sets a bit past the 62nd stops with an error. `U32` and `F32` are not affected.
 - A node can have at most 2^24-1 references. Bend does not count those to constants, so `Array.new` with a constant node works there at depth 24 and stops here.
 - Out of scope: GPU execution (`!` runs on the CPU), windows, audio, the Windows system, and user effects written in C or JavaScript.
 

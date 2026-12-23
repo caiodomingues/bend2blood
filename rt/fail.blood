@@ -2,6 +2,7 @@ namespace rt
 
 pub const OUT_OF_MEMORY: [u8] = b"out of memory"
 pub const NAT_OVERFLOW: [u8] = b"a Nat past the largest immediate 2^48-1"
+pub const WORD_TOO_WIDE: [u8] = b"a Word with a bit set past the 62nd: bend2blood cannot hold it"
 pub const ARRAY_TOO_DEEP: [u8] = b"an array past the deepest block class 31 (depth + log2 words per cell)"
 pub const TOO_MANY_COPIES: [u8] = b"a value has more than 2^24-1 live copies: keep fewer alive at once, or build it again for some of them (each build counts its own copies)"
 

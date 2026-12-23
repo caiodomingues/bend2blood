@@ -32,7 +32,10 @@ const PACKED: u64 = 536870912
 }
 
 pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a.wrapping_add(b)) }
-pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
+pub fn word_con(low: u64, rest: u64) -> u64 needs { Sys } {
+    if rest >= NODE >> 1 { stop(WORD_TOO_WIDE) }
+    low | (rest << 1u64)
+}
 
 // bend U32.add a6649135
 @inline(always) pub fn op_u32_add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }

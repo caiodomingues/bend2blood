@@ -248,16 +248,55 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   // Terms
   // -----
 
+  type Open = { ids: number[]; rest: Term };
+  const opens = new WeakMap<Term, Open>();
+
+  /** Each binder is opened once, so that its names are the same for `reads` and for lowering. */
+  function open(t: Of<"Let"> | Of<"Lam">): Open {
+    const hit = opens.get(t);
+    if (hit) return hit;
+    const vars = (t.$ === "Let" ? t.k : [t.k]).map((k) => Bend.Var<Bend.HBody>(k, -local()));
+    const o = { ids: vars.map((v) => (v as Of<"Var">).i), rest: t.$ === "Let" ? t.f(vars) : t.f(vars[0]) };
+    opens.set(t, o);
+    return o;
+  }
+
+  const seen_reads = new WeakMap<Term, ReadonlySet<number>>();
+
+  /** The variables that running t may read. */
+  function reads(tm: Term): ReadonlySet<number> {
+    const t = strip(tm);
+    const hit = seen_reads.get(t);
+    if (hit) return hit;
+    const parts: Term[] = [];
+    const out = new Set<number>();
+    if (t.$ === "Var") out.add(t.i);
+    if (t.$ === "Ctr") {
+      const { fields } = ctor(t.k);
+      parts.push(...t.x.filter((_, i) => is_live(fields[i])));
+    }
+    if (t.$ === "Mat") parts.push(t.h, t.m);
+    if (t.$ === "Lam") parts.push(open(t).rest);
+    if (t.$ === "Let") parts.push(open(t).rest, ...t.v.filter((_, i) => is_read(t, i)));
+    if (t.$ === "App") {
+      const { head, args, erased } = spine(t);
+      parts.push(head, ...args.filter((_, i) => !erased(i)));
+    }
+    for (const x of parts) for (const i of reads(x)) out.add(i);
+    seen_reads.set(t, out);
+    return out;
+  }
+
+  const is_read = (t: Of<"Let">, i: number) => reads(open(t).rest).has(open(t).ids[i]);
+
+  /** As in Bend, a value whose name is never read is not computed, even if that would stop the program. */
   function open_let(env: Env, out: Pending, t: Of<"Let">): { env: Env; rest: Term } {
     const next = new Map(env);
-    const live = t.v.map((_, i) => t.q[i]?.$ !== "None");
+    const live = t.v.map((_, i) => t.q[i]?.$ !== "None" && is_read(t, i));
     const values = live.filter(Boolean).length > 1 ? fork(env, out, t.v, live) : t.v.map((v, i) => live[i] ? expr(env, out, v) : ZERO);
-    const vars = t.k.map((k, i) => {
-      const id = -local();
-      next.set(id, values[i]);
-      return Bend.Var<Bend.HBody>(k, id);
-    });
-    return { env: next, rest: t.f(vars) };
+    const { ids, rest } = open(t);
+    ids.forEach((id, i) => (live[i] || t.q[i]?.$ === "None") && next.set(id, values[i]));
+    return { env: next, rest };
   }
 
   /** The values of a parallel let. Only those that call something are worth a fork. */
@@ -302,8 +341,8 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     if (args.length > 0) {
       const [s, ...rest] = args;
       if (t.$ === "Lam") {
-        const id = -local();
-        return body(new Map(env).set(id, s), t.f(Bend.Var(t.k, id)), rest, self);
+        const o = open(t);
+        return body(new Map(env).set(o.ids[0], s), o.rest, rest, self);
       }
       if (t.$ === "Efq") return { $: "absurd" };
       if (t.$ === "Mat") return match(env, t, s, rest, self);
