@@ -1,6 +1,7 @@
 namespace rt
 
-// A word is an immediate (below NODE) or NODE | index of a node header.
+// A word is an immediate (below NODE) or NODE | index of a node header. The
+// word of an array also has its depth, in the bits from DEPTH_AT.
 // Header: tag << 40 | fields << 24 | extra references. The count sits in the
 // low bits so that keep and sink are one atomic add or subtract.
 // An array is a node with 0 fields: its tag is a depth d, and 2^d cells follow.
@@ -9,6 +10,9 @@ const MAX_REFS: u64 = 16777215
 // A freed header: this tag over the index of the next batch in the depot.
 const DEAD: u64 = 18446744069414584320
 const LOW: u64 = 4294967295
+const DEPTH_AT: u64 = 32
+/// Whether to look for use after free. The compiler turns it off in release builds.
+const CHECKED: bool = true
 const CHUNK: u64 = 4096
 // Free lists: one per field count below FIELDS, then one per power of two for
 // arrays and wider nodes.
@@ -127,11 +131,14 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
 
 @inline pub fn is_node(w: u64) -> bool { w >= NODE }
 
+/// The index of a node, from its word.
+@inline priv fn at(node: u64) -> u64 { node & LOW }
+
 @inline priv fn read(w: [std.sync.Atomic<u64>], i: u64) -> u64 { w[i].load(.Relaxed) }
 @inline priv fn write(w: [std.sync.Atomic<u64>], i: u64, v: u64) { w[i].store(v, .Relaxed) }
 @inline priv fn head(w: [std.sync.Atomic<u64>], i: u64) -> u64 {
     let h: u64 = w[i].load(.Acquire)
-    assert h < DEAD
+    if CHECKED { assert h < DEAD }
     h
 }
 @inline priv fn arity(h: u64) -> u64 { (h >> 24) & MAX_FIELDS }
@@ -139,8 +146,27 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
 /// A new node with at least one field. Every field must be `put` before the node
 /// is used; a constructor without fields is an immediate, never a node.
 @inline pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } {
-    assert fields > 0 && fields <= MAX_FIELDS
+    if CHECKED { assert fields > 0 && fields <= MAX_FIELDS }
     take(m, mut l, (tag << 40) | (fields << 24))
+}
+
+/// Matches a node like `unpack`, but keeps its block for the caller, who must
+/// give it to `alloc_in` or `drop`. 0 if others still refer to the node.
+@inline pub fn empty(m: Mem, mut l: Lane, node: u64) -> u64 needs { Sys } {
+    if (head(m.w.view_of(), at(node)) & MAX_REFS) == 0 { return node }
+    unshare(m, mut l, node)
+    0
+}
+
+/// `alloc` in the block of an emptied node with as many fields, if there is one.
+@inline pub fn alloc_in(m: Mem, mut l: Lane, spare: u64, tag: u64, fields: u64) -> u64 needs { Sys } {
+    if spare == 0 { return alloc(m, mut l, tag, fields) }
+    write(m.w.view_of(), at(spare), (tag << 40) | (fields << 24))
+    spare
+}
+
+@inline pub fn drop(m: Mem, mut l: Lane, spare: u64, fields: u64) {
+    if spare != 0 { release(m, mut l, at(spare), fields << 24) }
 }
 
 @inline priv fn class_of(h: u64) -> u64 {
@@ -164,7 +190,7 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
     let i: u64 = l.free[c]
     l.free[c] = read(m.w.view_of(), i + 1)
     l.count[c] -= room(c)
-    l.live += 1
+    if CHECKED { l.live += 1 }
     write(m.w.view_of(), i, header)
     NODE | i
 }
@@ -208,34 +234,42 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
     i
 }
 
-@inline pub fn put(m: Mem, node: u64, field: u64, v: u64) { write(m.w.view_of(), node - NODE + 1 + field, v) }
+@inline pub fn put(m: Mem, node: u64, field: u64, v: u64) { write(m.w.view_of(), at(node) + 1 + field, v) }
+
+// What of a header no other task can change needs no ordering.
+@inline priv fn header(m: Mem, node: u64) -> u64 {
+    let h: u64 = read(m.w.view_of(), at(node))
+    if CHECKED { assert h < DEAD }
+    h
+}
 
 /// The tag of a node, or an immediate itself.
-@inline pub fn tag(m: Mem, w: u64) -> u64 { if w < NODE { w } else { head(m.w.view_of(), w - NODE) >> 40 } }
+@inline pub fn tag(m: Mem, w: u64) -> u64 { if w < NODE { w } else { header(m, w) >> 40 } }
 
 /// Reads a field without owning it. A match reads its fields, then calls
 /// `consume`, which makes those words owned.
-@inline pub fn field(m: Mem, node: u64, i: u64) -> u64 { read(m.w.view_of(), node - NODE + 1 + i) }
+@inline pub fn field(m: Mem, node: u64, i: u64) -> u64 { read(m.w.view_of(), at(node) + 1 + i) }
 
 /// Adds n references to a word. Immediates need none.
-@inline pub fn keep(m: Mem, w: u64, n: u64) needs { Sys } {
-    if w < NODE { return }
+@inline pub fn keep(m: Mem, w: u64, n: u64) needs { Sys } { if w >= NODE { keep_node(m, w, n) } }
+
+@inline(never) priv fn keep_node(m: Mem, w: u64, n: u64) needs { Sys } {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    let h: u64 = ws[w - NODE].fetch_add(n, .Relaxed)
-    assert h < DEAD
+    let h: u64 = ws[at(w)].fetch_add(n, .Relaxed)
+    if CHECKED { assert h < DEAD }
     if (h & MAX_REFS) + n > MAX_REFS { stop(TOO_MANY_COPIES) }
 }
 
 /// Ends one reference to a matched node and gives its fields to the caller,
 /// who knows how many there are.
 @inline pub fn unpack(m: Mem, mut l: Lane, node: u64, fields: u64) needs { Sys } {
-    let i: u64 = node - NODE
+    let i: u64 = at(node)
     if (head(m.w.view_of(), i) & MAX_REFS) == 0 { release(m, mut l, i, fields << 24) } else { unshare(m, mut l, node) }
 }
 
 /// The same for a node of any width.
 pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
-    let i: u64 = node - NODE
+    let i: u64 = at(node)
     let h: u64 = head(m.w.view_of(), i)
     if (h & MAX_REFS) == 0 {
         release(m, mut l, i, h)
@@ -245,7 +279,7 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
 }
 
 @inline(never) priv fn unshare(m: Mem, mut l: Lane, node: u64) needs { Sys } {
-    let h: u64 = head(m.w.view_of(), node - NODE)
+    let h: u64 = head(m.w.view_of(), at(node))
     for f in 0..width(h) { keep(m, field(m, node, f), 1) }
     // Another task may have dropped its reference meanwhile, so this can be
     // the last one; sink then undoes the keeps above.
@@ -259,7 +293,7 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
 @inline(never) priv fn sink_node(m: Mem, mut l: Lane, w: u64) {
     l.work.push(w)
     while l.work.len() > 0 {
-        let i: u64 = l.work[l.work.len() - 1] - NODE
+        let i: u64 = at(l.work[l.work.len() - 1])
         l.work.truncate(l.work.len() - 1)
         let ws: [std.sync.Atomic<u64>] = m.w.view_of()
         let h: u64 = head(ws, i)
@@ -278,8 +312,8 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
 @inline priv fn release(m: Mem, mut l: Lane, i: u64, h: u64) {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
     write(ws, i, DEAD)
-    l.live -= 1
-    if m.quarantine { return }
+    if CHECKED { l.live -= 1 }
+    if CHECKED && m.quarantine { return }
     let c: u64 = class_of(h)
     write(ws, i + 1, l.free[c])
     l.free[c] = i

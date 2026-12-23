@@ -9,8 +9,10 @@ Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
 | Load | `src/core.ts` | Runs Bend's own parser and checker, from the pinned submodule. The only file that sees Bend's types. |
 | Lower | `src/core.ts` | Turns checked terms into a small first-order IR (`src/ir.ts`). Drops types, proofs and erased arguments. |
 | Optimize | `src/opt.ts` | Copies small defs into their callers, then drops matches on constructors built nearby and the constructors themselves. An array read then needs no pair. |
+| Flatten | `src/flat.ts` | Passes records between defs as separate fields, in parameters and in answers, guided by the types that lowering kept. A loop that carries a pair then allocates nothing. |
 | Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
 | Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
+| Reuse | `src/reuse.ts` | Builds new nodes in the memory of nodes that a match just took apart. Off in debug builds. |
 | Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. |
 
 The IR has two phases, `"raw"` and `"owned"`. Only `own` makes the second and only the second can be printed, so code without ownership decisions cannot reach the output.
@@ -23,7 +25,7 @@ This makes dependent types and polymorphism a non-issue, since nothing at run ti
 
 - **Constructor:** a node with a tag and its live fields.
 - **Closure:** a node whose tag is a code number and whose fields are the captures. `apply` finds the function by that number, because Blood cannot store closures.
-- **Array:** a block of 2^d cells, written in place.
+- **Array:** a block of 2^d cells, written in place. Its word also holds d, so a read needs no header.
 - **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it, and `rt/loop.blood` holds the computations that wait for a timer or a channel.
 
 ## Memory

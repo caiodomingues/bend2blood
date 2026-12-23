@@ -17,11 +17,11 @@ pub fn is_ctor(m: Mem, w: u64, t: u64) -> bool { is_node(w) && tag(m, w) == t }
     a
 }
 
-pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a + b) }
+pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a.wrapping_add(b)) }
 pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
 
 // bend U32.add a6649135
-@inline pub fn op_u32_add(a: u64, b: u64) -> u64 { (a + b) & MASK }
+@inline pub fn op_u32_add(a: u64, b: u64) -> u64 { a.wrapping_add(b) & MASK }
 // bend U32.sub f71d0b4f
 @inline pub fn op_u32_sub(a: u64, b: u64) -> u64 { a.wrapping_sub(b) & MASK }
 // bend U32.mul dfaab654
@@ -39,7 +39,7 @@ pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
 // bend U32.not db53030c
 @inline pub fn op_u32_not(a: u64) -> u64 { a ^ MASK }
 // bend U32.inc 069e19f2
-@inline pub fn op_u32_inc(a: u64) -> u64 { (a + 1) & MASK }
+@inline pub fn op_u32_inc(a: u64) -> u64 { a.wrapping_add(1) & MASK }
 // bend U32.shl 79f94105
 @inline pub fn op_u32_shl(a: u64) -> u64 { (a << 1u64) & MASK }
 // bend U32.shr 75920ae5
@@ -69,7 +69,7 @@ pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
 // bend U32.from_nat de329745
 @inline pub fn op_u32_from_nat(a: u64) -> u64 { a & MASK }
 // bend Nat.add b0e3d589
-@inline pub fn op_nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a + b) }
+@inline pub fn op_nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a.wrapping_add(b)) }
 // bend Nat.double 7923acfd
 @inline pub fn op_nat_double(a: u64) -> u64 needs { Sys } { nat(a + a) }
 // bend Nat.sub 7db847d4

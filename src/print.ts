@@ -29,10 +29,10 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   const atom = (a: Atom) => a.$ === "word" ? `${a.n}u64` : `v${a.v}`;
 
   /** Statements, then the expression that holds the value. */
-  function rhs(e: Rhs, name: string): [string[], string] {
+  function rhs(e: Rhs, name: string, into: Local | null = null): [string[], string] {
     const args = (xs: Atom[]) => xs.map((a) => ", " + atom(a)).join("");
     const node = (tag: number, xs: Atom[]): [string[], string] => [[
-      `let ${name}: u64 = rt.alloc(m, mut l, ${tag}, ${xs.length})`,
+      `let ${name}: u64 = rt.${into === null ? "alloc(m, mut l" : `alloc_in(m, mut l, v${into}`}, ${tag}, ${xs.length})`,
       ...xs.map((a, i) => `rt.put(m, ${name}, ${i}, ${atom(a)})`),
     ], name];
     switch (e.$) {
@@ -70,7 +70,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     for (;;) {
       switch (b.$) {
         case "let": {
-          const [pre, x] = rhs(b.e, `v${b.v}`);
+          const [pre, x] = rhs(b.e, `v${b.v}`, b.into);
           out.push(...pre);
           if (pre.length === 0) out.push(...deeper(d, b.e, `let v${b.v}: u64 = ${x}`));
           b = b.k;
@@ -108,8 +108,12 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           out.push(`rt.sink(m, mut l, v${b.v})`);
           b = b.k;
           continue;
+        case "drop":
+          out.push(`rt.drop(m, mut l, v${b.v}, ${b.n})`);
+          b = b.k;
+          continue;
         case "ret": {
-          const [pre, x] = rhs(b.e, "result");
+          const [pre, x] = rhs(b.e, "result", b.into);
           out.push(...pre, `return ${x}`);
           return;
         }
@@ -122,7 +126,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         case "if": {
           // Blood's parser limits how deep blocks can nest, so the deeper
           // branch goes after the block instead of inside it.
-          const yes = [...test_lets(b.s, b.t, b.reuse)];
+          const yes = [...test_lets(b.s, b.t, b.kept, b.spare)];
           block(d, b.yes, yes);
           if (!b.no) {
             out.push(...yes);
@@ -153,8 +157,8 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     }
   }
 
-  function test_lets(s: Local, t: Extract<Body<"owned">, { $: "if" }>["t"], reuse: boolean): string[] {
-    const kept = reuse ? [`rt.keep(m, v${s}, 1)`] : [];
+  function test_lets(s: Local, t: Extract<Body<"owned">, { $: "if" }>["t"], shared: boolean, spare: Local | null): string[] {
+    const kept = shared ? [`rt.keep(m, v${s}, 1)`] : [];
     switch (t.$) {
       case "zero": return [];
       case "succ": return [`let v${t.pred}: u64 = v${s} - 1`];
@@ -165,13 +169,13 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         return [
           `let v${t.low}: u64 = rt.array_half(m, mut l, v${s}, 0)`,
           `let v${t.high}: u64 = rt.array_half(m, mut l, v${s}, 1)`,
-          ...(reuse ? [] : [`rt.sink(m, mut l, v${s})`]),
+          ...(shared ? [] : [`rt.sink(m, mut l, v${s})`]),
         ];
       case "ctor":
         return t.binds.length === 0 ? [] : [
           ...kept,
           ...t.binds.map((v, i) => `let v${v}: u64 = rt.field(m, v${s}, ${i})`),
-          `rt.unpack(m, mut l, v${s}, ${t.binds.length})`,
+          spare === null ? `rt.unpack(m, mut l, v${s}, ${t.binds.length})` : `let v${spare}: u64 = rt.empty(m, mut l, v${s})`,
         ];
     }
   }
@@ -331,7 +335,7 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
     ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n    entry: "${name}.main"\n    ffi: Ffi { symbols: ${JSON.stringify([...rt.symbols, "bend_main", "bend_open"])} }\n}\n`],
     ["main.blood", text],
   ]);
-  for (const [f, s] of rt.files) files.set(`rt/${f}`, s);
+  for (const [f, s] of rt.files) files.set(`rt/${f}`, opts.debug ? s : unchecked(s));
   return files;
 }
 
@@ -349,6 +353,8 @@ const unpacked = (r: string, n: number) => [
   ...names(n).map((x, i) => `let ${x}: u64 = rt.field(m, ${r}, ${i})`),
   `rt.unpack(m, mut l, ${r}, ${n})`,
 ];
+
+const unchecked = (s: string) => s.replace("const CHECKED: bool = true", "const CHECKED: bool = false");
 
 function quote(s: string): string {
   const out = [...s].map((c) => {

@@ -110,12 +110,12 @@ pub fn hand_over(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {
 /// offered it owns the rest.
 pub fn finish(m: Mem, job: u64, result: u64) {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    ws[job - NODE + 3].store(result, .Release)
+    ws[at(job) + 3].store(result, .Release)
 }
 
 pub fn is_done(m: Mem, job: u64) -> bool {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    ws[job - NODE + 3].load(.Acquire) != PENDING
+    ws[at(job) + 3].load(.Acquire) != PENDING
 }
 
 pub fn answer(m: Mem, mut l: Lane, job: u64) -> u64 needs { Sys } {

@@ -2,32 +2,30 @@ namespace rt
 
 const MAX_DEPTH: u64 = 31
 
+@inline priv fn depth(a: u64) -> u64 { (a >> DEPTH_AT) & 63 }
 @inline priv fn cells(m: Mem, a: u64) -> u64 {
-    let h: u64 = head(m.w.view_of(), a - NODE)
-    assert arity(h) == 0
-    1u64 << (h >> 40)
+    if CHECKED { assert depth(a) == tag(m, a) }
+    1u64 << depth(a)
 }
 
 /// An array of 2^depth cells, each to be `put` before the array is used.
 pub fn array(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
     if depth > MAX_DEPTH { stop(ARRAY_TOO_DEEP) }
-    take(m, mut l, depth << 40)
+    take(m, mut l, depth << 40) | (depth << DEPTH_AT)
 }
 
 /// The cell an index names; indices wrap at the size of the array.
-@inline priv fn cell(m: Mem, a: u64, i: u64) -> u64 { a - NODE + 1 + (i & (cells(m, a) - 1)) }
+@inline priv fn cell(m: Mem, a: u64, i: u64) -> u64 { at(a) + 1 + (i & (cells(m, a) - 1)) }
 
 // Two tasks may hold the same array through Array.fork, so a write exchanges
 // the cell: each old value then has exactly one owner. The only holder of an
 // array needs no such care.
-@inline priv fn exchange(m: Mem, a: u64, i: u64, v: u64) -> u64 {
+priv fn exchange(m: Mem, a: u64, i: u64, v: u64) -> u64 {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    let h: u64 = head(ws, a - NODE)
-    assert arity(h) == 0
-    let at: u64 = a - NODE + 1 + (i & ((1u64 << (h >> 40)) - 1))
-    if (h & MAX_REFS) != 0 { return ws[at].swap(v, .AcqRel) }
-    let old: u64 = read(ws, at)
-    write(ws, at, v)
+    let c: u64 = cell(m, a, i)
+    if (head(ws, at(a)) & MAX_REFS) != 0 { return ws[c].swap(v, .AcqRel) }
+    let old: u64 = read(ws, c)
+    write(ws, c, v)
     old
 }
 
@@ -65,8 +63,10 @@ pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sy
 
 // bend Array.set 834cbd81
 @inline pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
-    let old: u64 = exchange(m, a, i, v)
-    sink(m, mut l, old)
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    let c: u64 = cell(m, a, i)
+    // an immediate has no owner to keep track of
+    if v < NODE && read(ws, c) < NODE { write(ws, c, v) } else { sink(m, mut l, exchange(m, a, i, v)) }
     a
 }
 

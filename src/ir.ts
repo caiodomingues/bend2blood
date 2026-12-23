@@ -37,22 +37,30 @@ export type Phase = "raw" | "owned";
 
 /** Only the "owned" phase has keep and sink, and only it can be printed. */
 export type Body<P extends Phase> =
-  | { $: "let"; v: Local; e: Rhs; k: Body<P> }
+  | ({ $: "let"; v: Local; e: Rhs; k: Body<P> } & Into<P>)
   /** `yes` owns the binds instead of s; `no` still owns s. No `no`: the test always holds. */
   | ({ $: "if"; s: Local; t: Test; yes: Body<P>; no: Body<P> | null }
-    /** reuse: `yes` reads s again, so the match must not take the last reference. */
-    & (P extends "owned" ? { reuse: boolean } : {}))
+    /**
+     * kept: `yes` reads s again, so the match must not take the last reference.
+     * spare: gets the memory of s, or 0 if something else still refers to s.
+     */
+    & (P extends "owned" ? { kept: boolean; spare: Local | null } : {}))
   /** Calls that may run at the same time. Each goes to a def in codes. */
   | { $: "fork"; vs: Local[]; calls: Call[]; k: Body<P> }
   /** A call of a def that answers many. */
   | { $: "lets"; vs: Local[]; e: Call; k: Body<P> }
-  | { $: "ret"; e: Rhs }
+  | ({ $: "ret"; e: Rhs } & Into<P>)
   /** A tail call of the def to itself. */
   | { $: "again"; xs: Atom[] }
   | { $: "absurd" }
   | (P extends "owned"
     ? { $: "keep"; v: Local; n: number; k: Body<P> } | { $: "sink"; v: Local; k: Body<P> }
+      /** Frees a spare of n fields. */
+      | { $: "drop"; v: Local; n: number; k: Body<P> }
     : never);
+
+/** The spare that a new node or closure takes. */
+type Into<P extends Phase> = P extends "owned" ? { into: Local | null } : {};
 
 export type Def<P extends Phase> = {
   id: DefId;

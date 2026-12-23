@@ -34,7 +34,7 @@ export function own(p: Program<"raw">): Program<"owned"> {
         const later = free(b.k);
         const next = new Set([...live].filter((v) => later.has(v) || !xs.some((a) => a.$ === "var" && a.v === v)));
         if (!p.words.has(b.v)) next.add(b.v);
-        return keeps(xs, later, { $: "let", v: b.v, e: b.e, k: go(b.k, next) });
+        return keeps(xs, later, { $: "let", v: b.v, e: b.e, into: null, k: go(b.k, next) });
       }
       case "fork": {
         const xs = b.calls.flatMap((c) => c.xs);
@@ -59,11 +59,12 @@ export function own(p: Program<"raw">): Program<"owned"> {
           $: "if", s: b.s, t: b.t,
           yes: go(b.yes, inner),
           no: b.no && go(b.no, new Set(live)),
-          reuse: consumes && again && !p.words.has(b.s),
+          spare: null,
+          kept: consumes && again && !p.words.has(b.s),
         };
       }
       case "ret":
-        return keeps(rhs_atoms(b.e), new Set(), b);
+        return keeps(rhs_atoms(b.e), new Set(), { ...b, into: null });
       case "again":
         return keeps(b.xs, new Set(), b);
       case "absurd":
