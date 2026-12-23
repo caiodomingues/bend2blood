@@ -8,6 +8,7 @@ Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
 |---|---|---|
 | Load | `src/core.ts` | Runs Bend's own parser and checker, from the pinned submodule. The only file that sees Bend's types. |
 | Lower | `src/core.ts` | Turns checked terms into a small first-order IR (`src/ir.ts`). Drops types, proofs and erased arguments. |
+| Optimize | `src/opt.ts` | Copies small defs into their callers, then drops matches on constructors built nearby and the constructors themselves. An array read then needs no pair. |
 | Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
 | Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
 | Print | `src/print.ts` | Writes a Blood package: one function per def, a table for closures, and a copy of `rt/`. |

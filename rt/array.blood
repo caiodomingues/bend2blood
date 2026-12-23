@@ -2,7 +2,7 @@ namespace rt
 
 const MAX_DEPTH: u64 = 31
 
-priv fn cells(m: Mem, a: u64) -> u64 {
+@inline priv fn cells(m: Mem, a: u64) -> u64 {
     let h: u64 = head(m.w.view_of(), a - NODE)
     assert arity(h) == 0
     1u64 << (h >> 40)
@@ -15,13 +15,20 @@ pub fn array(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
 }
 
 /// The cell an index names; indices wrap at the size of the array.
-priv fn cell(m: Mem, a: u64, i: u64) -> u64 { a - NODE + 1 + (i & (cells(m, a) - 1)) }
+@inline priv fn cell(m: Mem, a: u64, i: u64) -> u64 { a - NODE + 1 + (i & (cells(m, a) - 1)) }
 
 // Two tasks may hold the same array through Array.fork, so a write exchanges
-// the cell: each old value then has exactly one owner.
-priv fn exchange(m: Mem, at: u64, v: u64) -> u64 {
+// the cell: each old value then has exactly one owner. The only holder of an
+// array needs no such care.
+@inline priv fn exchange(m: Mem, a: u64, i: u64, v: u64) -> u64 {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    ws[at].swap(v, .AcqRel)
+    let h: u64 = head(ws, a - NODE)
+    assert arity(h) == 0
+    let at: u64 = a - NODE + 1 + (i & ((1u64 << (h >> 40)) - 1))
+    if (h & MAX_REFS) != 0 { return ws[at].swap(v, .AcqRel) }
+    let old: u64 = read(ws, at)
+    write(ws, at, v)
+    old
 }
 
 // bend Array.new 3c37b86e
@@ -37,22 +44,28 @@ pub fn array_new(m: Mem, mut l: Lane, depth: u64, v: u64) -> u64 needs { Sys } {
 // bend Array.size 2f57cb79
 pub fn array_size(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { pair(m, mut l, a, cells(m, a) & LOW) }
 
-// bend Array.get bee1d1d1
-pub fn array_get(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
+/// The value of a cell. Borrows the array.
+@inline pub fn array_read(m: Mem, mut _l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
     let v: u64 = read(m.w.view_of(), cell(m, a, i))
     keep(m, v, 1)
+    v
+}
+
+// bend Array.get bee1d1d1
+pub fn array_get(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
+    let v: u64 = array_read(m, mut l, a, i)
     pair(m, mut l, a, v)
 }
 
 // bend Array.swap b588feb4
 pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
-    let old: u64 = exchange(m, cell(m, a, i), v)
+    let old: u64 = exchange(m, a, i, v)
     pair(m, mut l, a, old)
 }
 
 // bend Array.set 834cbd81
-pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
-    let old: u64 = exchange(m, cell(m, a, i), v)
+@inline pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
+    let old: u64 = exchange(m, a, i, v)
     sink(m, mut l, old)
     a
 }

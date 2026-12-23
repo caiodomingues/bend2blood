@@ -3,10 +3,11 @@ export type DefId = string;
 
 export type Atom = { $: "var"; v: Local } | { $: "word"; n: bigint };
 
-/** Every rhs consumes the variables it names, once per mention. */
+/** Every rhs but borrow consumes the variables it names, once per mention. */
 export type Rhs =
   | { $: "atom"; a: Atom }
   | { $: "op"; op: string; xs: Atom[] }
+  | { $: "borrow"; op: string; xs: Atom[] }
   | { $: "text"; s: string }
   | { $: "node"; tag: number; xs: Atom[] }
   /** 2^depth cells. */

@@ -33,14 +33,29 @@ A program uses all cores by default. `./program +RTS --threads 4` sets the numbe
 
 ## Speed
 
-Slower than the C that Bend itself produces. One benchmark, which builds and sums a tree of a million leaves ten times, on an 8-core Mac:
+Slower than the C that Bend itself produces, which can also use the GPU. All 17 of Bend's runtime benchmarks give the right answer. Seconds with 8 threads on an 8-core Mac, CPU only, one run each:
 
-| Threads | bend2blood | Bend's C |
+| Benchmark | bend2blood | Bend's C |
 |---|---|---|
-| 1 | 0.24 s | 0.08 s |
-| 2 | 0.17 s | 0.04 s |
-| 4 | 0.10 s | 0.02 s |
-| 8 | 0.12 s | 0.02 s |
+| gameoflife | 2.6 | 2.3 |
+| mandelbrot | 1.6 | 1.1 |
+| merkle | 2.0 | 1.2 |
+| queens | 2.8 | 1.5 |
+| hashmap | 1.3 | 0.7 |
+| raytrace | 3.4 | 1.5 |
+| nbody | 3.0 | 1.2 |
+| tree-radix | 2.9 | 1.0 |
+| tree-bitonic | 13.1 | 2.2 |
+| lexer | 4.3 | 0.7 |
+| symreg | 6.5 | 1.0 |
+| tree-matmul | 7.5 | 1.1 |
+| kmeans | 6.4 | 0.8 |
+| bfs | 7.6 | 0.8 |
+| editdist | 11.0 | 1.0 |
+| terrain | 8.6 | 0.6 |
+| histogram | 10.0 | 0.6 |
+
+Programs that work mostly on arrays are the furthest behind.
 
 ## Develop
 

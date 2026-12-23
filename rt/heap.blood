@@ -252,10 +252,11 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
     sink(m, mut l, node)
 }
 
-/// Drops one reference, and everything only it kept alive. Iterative, since a
-/// list may be deeper than the native stack.
-pub fn sink(m: Mem, mut l: Lane, w: u64) {
-    if w < NODE { return }
+/// Drops one reference, and everything only it kept alive.
+@inline pub fn sink(m: Mem, mut l: Lane, w: u64) { if w >= NODE { sink_node(m, mut l, w) } }
+
+/// Iterative, since a list may be deeper than the native stack.
+@inline(never) priv fn sink_node(m: Mem, mut l: Lane, w: u64) {
     l.work.push(w)
     while l.work.len() > 0 {
         let i: u64 = l.work[l.work.len() - 1] - NODE

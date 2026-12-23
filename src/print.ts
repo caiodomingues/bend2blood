@@ -37,6 +37,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     ], name];
     switch (e.$) {
       case "atom": return [[], atom(e.a)];
+      case "borrow":
       case "op": return [[], rt.uses_heap(e.op) ? `rt.${e.op}(m, mut l${args(e.xs)})` : `rt.${e.op}(${e.xs.map(atom).join(", ")})`];
       case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
       case "node": return node(e.tag, e.xs);
