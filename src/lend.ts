@@ -3,7 +3,7 @@ import { cyclic_groups, walk } from "./opt.ts";
 
 type Raw = Body<"raw">;
 /** Borrows that only read. The others write the array, which must be the callee's. */
-const READERS = new Set(["array_read", "array_length"]);
+const READERS = new Set(["array_read", "array_read_word", "array_length"]);
 
 /** What a def does with one parameter and the fields read from it. */
 type Use = {

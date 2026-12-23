@@ -11,6 +11,8 @@ const TUPLE = 0;
 export const READS: ReadonlyMap<string, string> = new Map([
   ["array_get", "array_read"], ["array_get_unchecked", "array_read"],
   ["array_swap", "array_exchange"], ["array_size", "array_length"],
+  ["array_get_word", "array_read_word"], ["array_get_unchecked_word", "array_read_word"],
+  ["array_swap_word", "array_exchange_word"],
 ]);
 
 /** What is known of a local: how it was built, or its value. */

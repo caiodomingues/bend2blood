@@ -29,6 +29,13 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   const lent = new Map(p.defs.map((d) => [d.id, d.lent]));
   const atom = (a: Atom) => a.$ === "word" ? `${a.n}u64` : `v${a.v}`;
 
+  /** Whether the def being printed reads the heap through w. */
+  let views = false;
+  const words = () => {
+    views = true;
+    return "w";
+  };
+
   /** Statements, then the expression that holds the value. */
   function rhs(e: Rhs, name: string, into: Local | null = null): [string[], string] {
     const args = (xs: Atom[]) => xs.map((a) => ", " + atom(a)).join("");
@@ -40,7 +47,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
       case "atom": return [[], atom(e.a)];
       case "many": return [[], tuple(e.xs.map(atom))];
       case "borrow":
-      case "op": return [[], rt.uses_heap(e.op) ? `rt.${e.op}(m, mut l${args(e.xs)})` : `rt.${e.op}(${e.xs.map(atom).join(", ")})`];
+      case "op": return [[], `rt.${e.op}(${[...(rt.uses_words(e.op) ? [words()] : rt.uses_heap(e.op) ? ["m, mut l"] : []), ...e.xs.map(atom)].join(", ")})`];
       case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
       case "node": return node(e.tag, e.xs);
       case "array": return [[
@@ -184,6 +191,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   }
 
   function fn(d: Def<"owned">): string {
+    views = false;
     const lines: string[] = [];
     if (rec.has(d.id) && d.params.length > 0 && code.has(d.id)) {
       const xs = d.params.map((v): Atom => ({ $: "var", v }));
@@ -195,9 +203,12 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const loops = lines.some((s) => s.startsWith("continue("));
     const params = d.params.map((v) => `, ${loops ? "p" : "v"}${v}: u64`).join("");
     const inner = lines.join("\n");
+    // loaded once, since LLVM would load it again after every write in a loop
+    const view = views ? ["let w: [std.sync.Atomic<u64>] = rt.words(m)"] : [];
     return [
       `// ${d.id}`,
       `fn ${fns.get(d.id)}(m: rt.Mem, mut l: rt.Lane${params}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
+      ...view,
       loops ? `loop (${d.params.map((v) => `v${v}: u64 = p${v}`).join(", ")}) {\n${inner}\n}` : inner,
       "}",
     ].join("\n");

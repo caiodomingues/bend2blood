@@ -26,7 +26,7 @@ This makes dependent types and polymorphism a non-issue, since nothing at run ti
 
 - **Constructor:** a node with a tag and its live fields.
 - **Closure:** a node whose tag is a code number and whose fields are the captures. `apply` finds the function by that number, because Blood cannot store closures.
-- **Array:** a block of 2^d cells, written in place. Its word also holds d, so a read needs no header.
+- **Array:** a block of 2^d cells, written in place. Its word also holds d, so a read needs no header. When the type says that cells hold numbers, reads and writes skip the reference counts.
 - **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it, and `rt/loop.blood` holds the computations that wait for a timer or a channel.
 
 ## Memory

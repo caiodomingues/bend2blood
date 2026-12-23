@@ -21,6 +21,8 @@ const SHOW_VARS = 2 ** 40;
 const ZERO: Atom = { $: "word", n: 0n };
 /** Datatypes whose one field is itself a word, so the constructor is free. */
 const NEWTYPES = new Set(["U32", "F32", "Chr"]);
+/** Array functions with a version for cells that never hold a node. */
+const WORD_CELLS = new Set(["array_get", "array_get_unchecked", "array_set", "array_swap"]);
 const WORD_TYPES = new Set(["U32", "F32", "Nat", "Char", "Word.Nil", "Word.Con"]);
 
 export async function load(file: string): Promise<Bend.Book> {
@@ -196,8 +198,10 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     return { params, body: { $: "ret", e: { $: "node", tag, xs: params.map(ref) } } };
   }
 
-  function call(k: string, live: Atom[]): Rhs {
-    const op = rt.op(k, () => def_hash(book, k));
+  /** type: the first argument, which for an array function is the type of its cells. */
+  function call(k: string, live: Atom[], type: Term | null = null): Rhs {
+    let op = rt.op(k, () => def_hash(book, k));
+    if (op && type && WORD_CELLS.has(op) && shape(type) === "word") op += "_word";
     return op ? { $: "op", op, xs: live } : { $: "call", f: def(k), xs: live };
   }
 
@@ -412,7 +416,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       done = Math.min(args.length, arity(head.k));
       const live = args.slice(0, done).flatMap((x, i) => erased(i) ? [] : [arg(x, i)]);
       if (done < arity(head.k)) return bind(out, partial(head.k, done, live));
-      f = bind(out, call(head.k, live), result(head.k, args.slice(0, done)));
+      f = bind(out, call(head.k, live, args[0]), result(head.k, args.slice(0, done)));
     } else {
       f = expr(env, out, head);
     }

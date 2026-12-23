@@ -35,7 +35,8 @@ pub fn array_new(m: Mem, mut l: Lane, depth: u64, v: u64) -> u64 needs { Sys } {
     let n: u64 = 1u64 << depth
     if is_node(v) && n > MAX_REFS { stop(TOO_MANY_COPIES) }
     keep(m, v, n - 1)
-    for i in 0..n { put(m, a, i, v) }
+    let c: [std.sync.Atomic<u64>] = m.w.view_of()[at(a) + 1..at(a) + 1 + n]
+    for i in 0..c.len() { c[i].store(v, .Relaxed) }
     a
 }
 
@@ -199,4 +200,32 @@ pub fn array_to_list(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
     }
     sink(m, mut l, a)
     out
+}
+
+// Versions for cells whose type never holds a node: such a cell owns nothing.
+
+/// The heap as one slice. A def takes it once, so its loops do not reload it.
+@inline(always) pub fn words(m: Mem) -> [std.sync.Atomic<u64>] { m.w.view_of() }
+
+@inline(always) priv fn view_in(w: [std.sync.Atomic<u64>], a: u64) -> [std.sync.Atomic<u64>] {
+    if CHECKED { assert depth(a) == head(w, at(a)) >> 40 }
+    w[at(a) + 1..at(a) + 1 + (1u64 << depth(a))]
+}
+@inline(always) priv fn wrapped(c: [std.sync.Atomic<u64>], i: u64) -> u64 { i & c.len().wrapping_sub(1) }
+
+@inline(always) pub fn array_read_word(w: [std.sync.Atomic<u64>], a: u64, i: u64) -> u64 {
+    let c: [std.sync.Atomic<u64>] = view_in(w, a)
+    c[wrapped(c, i)].load(.Relaxed)
+}
+@inline(always) pub fn array_set_word(w: [std.sync.Atomic<u64>], a: u64, i: u64, v: u64) -> u64 {
+    let c: [std.sync.Atomic<u64>] = view_in(w, a)
+    c[wrapped(c, i)].store(v, .Relaxed)
+    a
+}
+@inline(always) pub fn array_exchange_word(w: [std.sync.Atomic<u64>], a: u64, i: u64, v: u64) -> u64 {
+    let c: [std.sync.Atomic<u64>] = view_in(w, a)
+    let k: u64 = wrapped(c, i)
+    let old: u64 = c[k].load(.Relaxed)
+    c[k].store(v, .Relaxed)
+    old
 }

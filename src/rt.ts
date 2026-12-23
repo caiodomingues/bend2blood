@@ -19,6 +19,8 @@ export type Runtime = {
   readonly ctors: ReadonlyMap<string, number>;
   /** True when the function takes the heap and the lane before its arguments. */
   uses_heap(fn: string): boolean;
+  /** True when the function takes the words of the heap before its arguments. */
+  uses_words(fn: string): boolean;
   /** True when the function also takes the event loop, and the continuation last. */
   uses_loop(fn: string): boolean;
   fails(fn: string): boolean;
@@ -38,11 +40,13 @@ export function runtime_read(): Runtime {
   const natives = new Map<string, { fn: string; hash: string }>();
   const ctors = new Map<string, number>();
   const heap = new Map<string, string>();
+  const words = new Set<string>();
   const symbols: string[] = [];
   for (const text of files.values()) {
     for (const [, def, hash, fn] of text.matchAll(NATIVE)) natives.set(def, { fn, hash });
     for (const [, name, tag] of text.matchAll(CTOR)) ctors.set(name, Number(tag));
     for (const [head, fn] of text.matchAll(/pub fn (\w+)\(_?m: Mem, mut _?l: Lane.*/g)) heap.set(fn, head);
+    for (const [, fn] of text.matchAll(/pub fn (\w+)\(w: \[std\.sync\.Atomic<u64>\]/g)) words.add(fn);
     for (const [, c] of text.matchAll(/^ +fn .* = "(\w+)";$/gm)) symbols.push(c);
   }
   const effect_fn = (def: string) => "eff_" + def.replaceAll(".", "_").toLowerCase();
@@ -59,6 +63,7 @@ export function runtime_read(): Runtime {
     effect_fn,
     ctors,
     uses_heap: (fn) => heap.has(fn),
+    uses_words: (fn) => words.has(fn),
     uses_loop: (fn) => heap.get(fn)!.includes("mut io: Loop"),
     fails: (fn) => heap.get(fn)!.includes(" fails "),
     symbols,
