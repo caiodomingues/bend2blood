@@ -208,7 +208,7 @@ test "a node can have hundreds of fields" {
             let n: u64 = alloc(m, mut l, 3, 300)
             if round == 0 { first = n } else { assert n == first }
             for i in 0..300 { put(m, n, i, i) }
-            assert tag(m, n) == 3
+            assert tag(n) == 3
             assert field(m, n, 299) == 299
             consume(m, mut l, n)
         }

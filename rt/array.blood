@@ -2,25 +2,26 @@ namespace rt
 
 const MAX_DEPTH: u64 = 31
 
-@inline priv fn depth(a: u64) -> u64 { (a >> DEPTH_AT) & 63 }
-@inline priv fn cells(m: Mem, a: u64) -> u64 {
-    if CHECKED { assert depth(a) == tag(m, a) }
+@inline(always) priv fn depth(a: u64) -> u64 { (a >> TAG_AT) & 63 }
+@inline(always) priv fn cells(m: Mem, a: u64) -> u64 {
+    if CHECKED { assert depth(a) == head(m.w.view_of(), at(a)) >> 40 }
     1u64 << depth(a)
 }
 
 /// An array of 2^depth cells, each to be `put` before the array is used.
 pub fn array(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
     if depth > MAX_DEPTH { stop(ARRAY_TOO_DEEP) }
-    take(m, mut l, depth << 40) | (depth << DEPTH_AT)
+    let header: u64 = depth << 40
+    take(m, m.w.view_of(), mut l, class_of(header), header)
 }
 
 /// The cell an index names; indices wrap at the size of the array.
-@inline priv fn cell(m: Mem, a: u64, i: u64) -> u64 { at(a) + 1 + (i & (cells(m, a) - 1)) }
+@inline(always) priv fn cell(m: Mem, a: u64, i: u64) -> u64 { at(a) + 1 + (i & (cells(m, a) - 1)) }
 
 // Two tasks may hold the same array through Array.fork, so a write exchanges
 // the cell: each old value then has exactly one owner. The only holder of an
 // array needs no such care.
-priv fn exchange(m: Mem, a: u64, i: u64, v: u64) -> u64 {
+@inline(always) priv fn exchange(m: Mem, a: u64, i: u64, v: u64) -> u64 {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
     let c: u64 = cell(m, a, i)
     if (head(ws, at(a)) & MAX_REFS) != 0 { return ws[c].swap(v, .AcqRel) }
@@ -45,7 +46,7 @@ pub fn array_length(m: Mem, mut _l: Lane, a: u64) -> u64 { cells(m, a) & LOW }
 pub fn array_size(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { pair(m, mut l, a, cells(m, a) & LOW) }
 
 /// The value of a cell. Borrows the array.
-@inline pub fn array_read(m: Mem, mut _l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
+@inline(always) pub fn array_read(m: Mem, mut _l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
     let v: u64 = read(m.w.view_of(), cell(m, a, i))
     keep(m, v, 1)
     v
@@ -58,7 +59,7 @@ pub fn array_get(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
 }
 
 /// Stores v and answers the old value. Borrows the array.
-@inline pub fn array_exchange(m: Mem, mut _l: Lane, a: u64, i: u64, v: u64) -> u64 { exchange(m, a, i, v) }
+@inline(always) pub fn array_exchange(m: Mem, mut _l: Lane, a: u64, i: u64, v: u64) -> u64 { exchange(m, a, i, v) }
 
 // bend Array.swap b588feb4
 pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {
@@ -67,7 +68,7 @@ pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sy
 }
 
 // bend Array.set 834cbd81
-@inline pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
+@inline(always) pub fn array_set(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
     let c: u64 = cell(m, a, i)
     // an immediate has no owner to keep track of
@@ -87,7 +88,7 @@ priv fn copy(m: Mem, a: u64, from: u64, b: u64, to: u64, n: u64) needs { Sys } {
 // bend Array.clone da41248c
 pub fn array_clone(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
     let n: u64 = cells(m, a)
-    let b: u64 = array(m, mut l, tag(m, a))
+    let b: u64 = array(m, mut l, depth(a))
     copy(m, a, 0, b, 0, n)
     pair(m, mut l, a, b)
 }
@@ -96,7 +97,7 @@ pub fn array_clone(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
 pub fn array_join(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
     let n: u64 = cells(m, a)
     assert cells(m, b) == n
-    let c: u64 = array(m, mut l, tag(m, a) + 1)
+    let c: u64 = array(m, mut l, depth(a) + 1)
     copy(m, a, 0, c, 0, n)
     copy(m, b, 0, c, n, n)
     sink(m, mut l, a)
@@ -109,7 +110,7 @@ pub fn array_is_leaf(m: Mem, a: u64) -> bool { cells(m, a) == 1 }
 /// A copy of the lower (0) or upper (1) half of a, which stays owned.
 pub fn array_half(m: Mem, mut l: Lane, a: u64, upper: u64) -> u64 needs { Sys } {
     let n: u64 = cells(m, a) / 2
-    let b: u64 = array(m, mut l, tag(m, a) - 1)
+    let b: u64 = array(m, mut l, depth(a) - 1)
     copy(m, a, upper * n, b, 0, n)
     b
 }
@@ -203,9 +204,6 @@ pub fn array_to_list(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
 }
 
 // Versions for cells whose type never holds a node: such a cell owns nothing.
-
-/// The heap as one slice. A def takes it once, so its loops do not reload it.
-@inline(always) pub fn words(m: Mem) -> [std.sync.Atomic<u64>] { m.w.view_of() }
 
 @inline(always) priv fn view_in(w: [std.sync.Atomic<u64>], a: u64) -> [std.sync.Atomic<u64>] {
     if CHECKED { assert depth(a) == head(w, at(a)) >> 40 }

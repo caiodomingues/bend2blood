@@ -1,16 +1,22 @@
 namespace rt
 
-// A word is an immediate (below NODE) or NODE | index of a node header. The
-// word of an array also has its depth, in the bits from DEPTH_AT.
+// A word is an immediate (below NODE) or NODE | tag << 32 | index of a header.
+// The tag of an array is its depth d, and 2^d cells follow the header.
 // Header: tag << 40 | fields << 24 | extra references. The count sits in the
-// low bits so that keep and sink are one atomic add or subtract.
-// An array is a node with 0 fields: its tag is a depth d, and 2^d cells follow.
+// low bits so that keep and sink are one atomic add or subtract. An array has
+// 0 fields there. In release builds the headers of nodes with fewer than
+// FIELDS fields have no tag, so that a block keeps its header when it is freed
+// and used again.
 pub const NODE: u64 = 4611686018427387904
 const MAX_REFS: u64 = 16777215
 // A freed header: this tag over the index of the next batch in the depot.
 const DEAD: u64 = 18446744069414584320
 const LOW: u64 = 4294967295
-const DEPTH_AT: u64 = 32
+/// Nodes start below 2^30, and a heap of WORDS has room for the fields of one at
+/// any index. LLVM then needs no bounds checks.
+const INDEX: u64 = 1073741823
+pub const WORDS: u64 = 1073807360
+const TAG_AT: u64 = 32
 /// Whether to look for use after free. The compiler turns it off in release builds.
 const CHECKED: bool = true
 const CHUNK: u64 = 4096
@@ -55,8 +61,7 @@ pub struct Lane {
     priv id: u64
     priv forks: u64
     priv max_forks: u64
-    priv depth: u64
-    priv max_depth: u64
+    priv levels: u64
 }
 
 pub fn Mem.new(words: u64, quarantine: bool, threads: u64) -> Mem {
@@ -71,7 +76,7 @@ pub fn Mem.live(m: Mem) -> i64 { m.live.load(.Acquire) }
 
 pub fn open() -> Lane {
     let none: [u64; 288] = [0; 288]
-    Lane { at: 0, end: 0, free: none, count: none, stock: none, stocked: none, work: [], live: 0, id: 0, forks: 0, max_forks: 0, depth: 0, max_depth: 0 }
+    Lane { at: 0, end: 0, free: none, count: none, stock: none, stocked: none, work: [], live: 0, id: 0, forks: 0, max_forks: 0, levels: 0 }
 }
 
 /// Hands everything the lane still holds to the depot. Closing twice is harmless.
@@ -129,93 +134,104 @@ priv fn withdraw(m: Mem, class: u64) -> u64 {
 
 priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 32 }
 
-@inline pub fn is_node(w: u64) -> bool { w >= NODE }
+@inline(always) pub fn is_node(w: u64) -> bool { w >= NODE }
 
 /// The index of a node, from its word.
-@inline priv fn at(node: u64) -> u64 { node & LOW }
+@inline(always) priv fn at(node: u64) -> u64 { node & INDEX }
 
-@inline priv fn read(w: [std.sync.Atomic<u64>], i: u64) -> u64 { w[i].load(.Relaxed) }
-@inline priv fn write(w: [std.sync.Atomic<u64>], i: u64, v: u64) { w[i].store(v, .Relaxed) }
-@inline priv fn head(w: [std.sync.Atomic<u64>], i: u64) -> u64 {
+/// The heap as a slice. Generated code takes it once per function and passes it
+/// as w. In release builds LLVM knows its length.
+@inline(always) pub fn words(m: Mem) -> [std.sync.Atomic<u64>] { if CHECKED { m.w.view_of() } else { m.w.view_of()[0..WORDS] } }
+
+@inline(always) priv fn read(w: [std.sync.Atomic<u64>], i: u64) -> u64 { w[i].load(.Relaxed) }
+@inline(always) priv fn write(w: [std.sync.Atomic<u64>], i: u64, v: u64) { w[i].store(v, .Relaxed) }
+@inline(always) priv fn head(w: [std.sync.Atomic<u64>], i: u64) -> u64 {
     let h: u64 = w[i].load(.Acquire)
     if CHECKED { assert h < DEAD }
     h
 }
-@inline priv fn arity(h: u64) -> u64 { (h >> 24) & MAX_FIELDS }
+@inline(always) priv fn arity(h: u64) -> u64 { (h >> 24) & MAX_FIELDS }
 
-/// A new node with at least one field. Every field must be `put` before the node
+/// A new node with at least one field. Every field must be `set` before the node
 /// is used; a constructor without fields is an immediate, never a node.
-@inline pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } {
+@inline(always) pub fn new(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } {
     if CHECKED { assert fields > 0 && fields <= MAX_FIELDS }
     let header: u64 = (tag << 40) | (fields << 24)
-    if fields >= FIELDS { take(m, mut l, header) } else { take_from(m, mut l, fields, header) }
+    take(m, w, mut l, if fields < FIELDS { fields } else { class_of(header) }, header)
 }
 
-/// Matches a node like `unpack`, but keeps its block for the caller, who must
-/// give it to `alloc_in` or `drop`. 0 if others still refer to the node.
-@inline pub fn empty(m: Mem, mut l: Lane, node: u64) -> u64 needs { Sys } {
-    if (head(m.w.view_of(), at(node)) & MAX_REFS) == 0 { return node }
+pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } { new(m, words(m), mut l, tag, fields) }
+
+/// Matches a node like `unpack`, but gives the caller a block of its size to
+/// use in `renew` or `give` back.
+@inline(always) pub fn clear(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, node: u64, fields: u64) -> u64 needs { Sys } {
+    if (head(w, at(node)) & MAX_REFS) == 0 { return node }
     unshare(m, mut l, node)
-    0
+    alloc(m, mut l, 0, fields)
 }
 
-/// `alloc` in the block of an emptied node with as many fields, if there is one.
-@inline pub fn alloc_in(m: Mem, mut l: Lane, spare: u64, tag: u64, fields: u64) -> u64 needs { Sys } {
-    if spare == 0 { return alloc(m, mut l, tag, fields) }
-    write(m.w.view_of(), at(spare), (tag << 40) | (fields << 24))
-    spare
+/// `new` in the block that `clear` gave.
+@inline(always) pub fn renew(w: [std.sync.Atomic<u64>], spare: u64, tag: u64, fields: u64) -> u64 {
+    if CHECKED || fields >= FIELDS { write(w, at(spare), (tag << 40) | (fields << 24)) }
+    NODE | (tag << TAG_AT) | at(spare)
 }
 
-@inline pub fn drop(m: Mem, mut l: Lane, spare: u64, fields: u64) {
-    if spare != 0 { release(m, mut l, at(spare), fields << 24) }
+@inline(always) pub fn give(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, spare: u64, fields: u64) {
+    release(m, w, mut l, at(spare), fields << 24)
 }
 
-@inline priv fn class_of(h: u64) -> u64 {
+@inline(always) priv fn class_of(h: u64) -> u64 {
     let fields: u64 = arity(h)
     if fields == 0 { return FIELDS + (h >> 40) }
     if fields < FIELDS { fields } else { FIELDS + 64 - (fields - 1).leading_zeros() }
 }
 
 /// The words that a free list's blocks have after their header.
-@inline priv fn room(class: u64) -> u64 { if class < FIELDS { class } else { 1u64 << (class - FIELDS) } }
+@inline(always) priv fn room(class: u64) -> u64 { if class < FIELDS { class } else { 1u64 << (class - FIELDS) } }
 
 /// The words a node owns after its header.
-@inline priv fn width(h: u64) -> u64 {
+@inline(always) priv fn width(h: u64) -> u64 {
     let fields: u64 = arity(h)
     if fields == 0 { 1u64 << (h >> 40) } else { fields }
 }
 
-priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } { take_from(m, mut l, class_of(header), header) }
-
-@inline priv fn take_from(m: Mem, mut l: Lane, c: u64, header: u64) -> u64 needs { Sys } {
+@inline(always) priv fn take(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, c: u64, header: u64) -> u64 needs { Sys } {
     if l.free[c] == 0 { restock(m, mut l, c) }
-    let i: u64 = l.free[c]
-    l.free[c] = read(m.w.view_of(), i + 1)
+    let i: u64 = l.free[c] & INDEX
+    l.free[c] = read(w, i + link(c))
     l.count[c] = l.count[c].wrapping_sub(room(c))
     if CHECKED { l.live += 1 }
-    write(m.w.view_of(), i, header)
-    NODE | i
+    if CHECKED || c >= FIELDS { write(w, i, header) }
+    NODE | ((header >> 40) << TAG_AT) | i
 }
+
+/// Where a free block keeps the next one. The last field, so that a match of a
+/// unique node leaves the header and the other fields alone.
+@inline(always) priv fn link(c: u64) -> u64 { if c < FIELDS { c } else { 1 } }
 
 /// Puts at least one block on the free list of a class.
 @inline(never) priv fn restock(m: Mem, mut l: Lane, c: u64) needs { Sys } {
     let i: u64 = if l.stock[c] != 0 { unshelve(m, mut l, c) } else { withdraw(m, c) }
     if i != 0 {
+        // the lists that a lane sets aside are linked through this header
+        if c < FIELDS { write(m.w.view_of(), i, c << 24) }
         l.free[c] = i
         l.count[c] = BATCH + room(c)
         return
     }
     let new: u64 = bump(m, mut l, room(c) + 1)
-    write(m.w.view_of(), new + 1, 0)
+    if c < FIELDS { write(m.w.view_of(), new, c << 24) }
+    write(m.w.view_of(), new + link(c), 0)
     l.free[c] = new
     l.count[c] = room(c)
 }
 
 @inline(never) priv fn bump(m: Mem, mut l: Lane, size: u64) -> u64 needs { Sys } {
+    let limit: u64 = if CHECKED { m.w.len() } else { INDEX + 1 }
     if size > FIELDS {
         // index 0 must stay unused, as below
         let big: u64 = m.top.fetch_add(size + 1, .Relaxed) + 1
-        if big + size > m.w.len() { stop(OUT_OF_MEMORY) }
+        if big + size > limit { stop(OUT_OF_MEMORY) }
         return big
     }
     while l.at + size > l.end {
@@ -227,7 +243,7 @@ priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } { take_from(
         }
         l.at = m.top.fetch_add(CHUNK, .Relaxed)
         l.end = l.at + CHUNK
-        if l.end > m.w.len() { stop(OUT_OF_MEMORY) }
+        if l.end > limit { stop(OUT_OF_MEMORY) }
         // 0 ends a free list, so no node may sit at index 0
         if l.at == 0 { l.at = 1 }
     }
@@ -236,24 +252,19 @@ priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } { take_from(
     i
 }
 
-@inline pub fn put(m: Mem, node: u64, field: u64, v: u64) { write(m.w.view_of(), at(node) + 1 + field, v) }
-
-// What of a header no other task can change needs no ordering.
-@inline priv fn header(m: Mem, node: u64) -> u64 {
-    let h: u64 = read(m.w.view_of(), at(node))
-    if CHECKED { assert h < DEAD }
-    h
-}
+@inline(always) pub fn set(w: [std.sync.Atomic<u64>], node: u64, field: u64, v: u64) { write(w, at(node) + 1 + field, v) }
+@inline(always) pub fn put(m: Mem, node: u64, field: u64, v: u64) { set(m.w.view_of(), node, field, v) }
 
 /// The tag of a node, or an immediate itself.
-@inline pub fn tag(m: Mem, w: u64) -> u64 { if w < NODE { w } else { header(m, w) >> 40 } }
+@inline(always) pub fn tag(w: u64) -> u64 { if w < NODE { w } else { (w ^ NODE) >> TAG_AT } }
 
 /// Reads a field without owning it. A match reads its fields, then calls
-/// `consume`, which makes those words owned.
-@inline pub fn field(m: Mem, node: u64, i: u64) -> u64 { read(m.w.view_of(), at(node) + 1 + i) }
+/// `unpack` or `consume`, which makes those words owned.
+@inline(always) pub fn get(w: [std.sync.Atomic<u64>], node: u64, i: u64) -> u64 { read(w, at(node) + 1 + i) }
+@inline(always) pub fn field(m: Mem, node: u64, i: u64) -> u64 { get(m.w.view_of(), node, i) }
 
 /// Adds n references to a word. Immediates need none.
-@inline pub fn keep(m: Mem, w: u64, n: u64) needs { Sys } { if w >= NODE { keep_node(m, w, n) } }
+@inline(always) pub fn keep(m: Mem, w: u64, n: u64) needs { Sys } { if w >= NODE { keep_node(m, w, n) } }
 
 @inline(never) priv fn keep_node(m: Mem, w: u64, n: u64) needs { Sys } {
     let ws: [std.sync.Atomic<u64>] = m.w.view_of()
@@ -264,9 +275,9 @@ priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } { take_from(
 
 /// Ends one reference to a matched node and gives its fields to the caller,
 /// who knows how many there are.
-@inline pub fn unpack(m: Mem, mut l: Lane, node: u64, fields: u64) needs { Sys } {
+@inline(always) pub fn unpack(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, node: u64, fields: u64) needs { Sys } {
     let i: u64 = at(node)
-    if (head(m.w.view_of(), i) & MAX_REFS) == 0 { release(m, mut l, i, fields << 24) } else { unshare(m, mut l, node) }
+    if (head(w, i) & MAX_REFS) == 0 { release(m, w, mut l, i, fields << 24) } else { unshare(m, mut l, node) }
 }
 
 /// The same for a node of any width.
@@ -274,7 +285,7 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
     let i: u64 = at(node)
     let h: u64 = head(m.w.view_of(), i)
     if (h & MAX_REFS) == 0 {
-        release(m, mut l, i, h)
+        release(m, m.w.view_of(), mut l, i, h)
     } else {
         unshare(m, mut l, node)
     }
@@ -289,7 +300,7 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
 }
 
 /// Drops one reference, and everything only it kept alive.
-@inline pub fn sink(m: Mem, mut l: Lane, w: u64) { if w >= NODE { sink_node(m, mut l, w) } }
+@inline(always) pub fn sink(m: Mem, mut l: Lane, w: u64) { if w >= NODE { sink_node(m, mut l, w) } }
 
 /// Iterative, since a list may be deeper than the native stack.
 @inline(never) priv fn sink_node(m: Mem, mut l: Lane, w: u64) {
@@ -305,19 +316,22 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
                 let v: u64 = read(ws, i + 1 + f)
                 if v >= NODE { l.work.push(v) }
             }
-            release(m, mut l, i, h)
+            // the subtraction may have gone below 0
+            write(ws, i, h & (NODE - 1 - MAX_REFS))
+            release(m, ws, mut l, i, h)
         }
     }
 }
 
 /// Frees a block. Of its header h, only what class_of reads matters.
-@inline priv fn release(m: Mem, mut l: Lane, i: u64, h: u64) {
-    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
-    write(ws, i, DEAD)
-    if CHECKED { l.live -= 1 }
+@inline(always) priv fn release(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, i: u64, h: u64) {
+    if CHECKED {
+        write(w, i, DEAD)
+        l.live -= 1
+    }
     if CHECKED && m.quarantine { return }
     let c: u64 = class_of(h)
-    write(ws, i + 1, l.free[c])
+    write(w, i + link(c), l.free[c])
     l.free[c] = i
     l.count[c] = l.count[c].wrapping_add(room(c))
     if l.count[c] >= BATCH { set_aside(m, mut l, c) }

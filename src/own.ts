@@ -64,6 +64,7 @@ export function own(p: Program<"raw">): Program<"owned"> {
         const takes = b.t.$ === "ctor" || b.t.$ === "leaf" || b.t.$ === "halves";
         const read = takes && !live.has(b.s) && !p.words.has(b.s);
         const again = free(b.yes).has(b.s);
+        const packed = b.t.$ === "ctor" && b.t.packed;
         if (!read) counted(test_binds(b.t)).forEach((v) => inner.add(v));
         if (takes && !again) inner.delete(b.s);
         return {
@@ -71,7 +72,7 @@ export function own(p: Program<"raw">): Program<"owned"> {
           yes: go(b.yes, inner),
           no: b.no && go(b.no, live),
           spare: null,
-          how: read ? "read" : takes && again && !p.words.has(b.s) ? "keep" : "take",
+          how: read ? "read" : takes && again && !packed && !p.words.has(b.s) ? "keep" : "take",
         };
       }
       case "ret": {

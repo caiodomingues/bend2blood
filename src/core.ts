@@ -23,6 +23,8 @@ const ZERO: Atom = { $: "word", n: 0n };
 const NEWTYPES = new Set(["U32", "F32", "Chr"]);
 /** Array functions with a version for cells that never hold a node. */
 const WORD_CELLS = new Set(["array_get", "array_get_unchecked", "array_set", "array_swap"]);
+/** Types whose values fit in 32 bits. */
+const HALF_WORDS = new Set(["U32", "F32", "Char"]);
 const WORD_TYPES = new Set(["U32", "F32", "Nat", "Char", "Word.Nil", "Word.Con"]);
 
 export async function load(file: string): Promise<Bend.Book> {
@@ -108,6 +110,17 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   const enum_type = memo((k) => {
     const adt = book.tlds[k];
     return adt?.$ === "ADT" && adt.c.every((c) => !ctor(c.k).fields.some(is_live));
+  });
+
+  /** The one live field fits in 32 bits by its declaration alone, so the constructor needs no node. */
+  const packed = memo((k) => {
+    if (rt.ctors.has(k)) return false;
+    const adt = book.tlds[book.ctrs[k].f];
+    if (adt?.$ !== "ADT" || adt.c.length < 2) return false;
+    const live = ctor(k).fields.filter(is_live);
+    if (live.length !== 1) return false;
+    const t = Bend.term_wnf(book, live[0][2]);
+    return t.$ === "ADT" && (HALF_WORDS.has(t.k) || enum_type(t.k));
   });
 
   /** `deep` bounds how far fields are looked into. */
@@ -341,7 +354,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       return arm({ $: "bits", low, rest: high }, [ref(low), ref(high)]);
     }
     const fs = fields.map((x): Atom => is_live(x) ? ref(local(shape(x[2]))) : ZERO);
-    return arm({ $: "ctor", tag, binds: fs.flatMap((a) => a.$ === "var" ? [a.v] : []) }, fs);
+    return arm({ $: "ctor", tag, packed: packed(t.k), binds: fs.flatMap((a) => a.$ === "var" ? [a.v] : []) }, fs);
   }
 
   function expr(env: Env, out: Pending, tm: Term): Atom {
@@ -403,7 +416,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     }
     const { tag, fields } = ctor(t.k);
     const xs = t.x.flatMap((x, i) => is_live(fields[i]) ? [expr(env, out, x)] : []);
-    return xs.length === 0 ? word(tag) : bind(out, { $: "node", tag, xs });
+    return xs.length === 0 ? word(tag) : bind(out, { $: "node", tag, xs, packed: packed(t.k) }, packed(t.k) ? "word" : null);
   }
 
   function apply(env: Env, out: Pending, tm: Term): Atom {
@@ -517,7 +530,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
         tel = d.B(Bend.Var(d.k, opened));
       }
       if (open === "{" || open !== inside) write(out, { "(": ")", "[": "]", "{": "}" }[open]);
-      return { $: "if", s: v, t: { $: "ctor", tag: ctor(c.k).tag, binds }, yes: wrap(out, end), no: rest };
+      return { $: "if", s: v, t: { $: "ctor", tag: ctor(c.k).tag, binds, packed: packed(c.k) }, yes: wrap(out, end), no: rest };
     }, null) ?? { $: "absurd" };
   }
 

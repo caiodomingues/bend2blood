@@ -9,7 +9,7 @@ export type Rhs =
   | { $: "op"; op: string; xs: Atom[] }
   | { $: "borrow"; op: string; xs: Atom[] }
   | { $: "text"; s: string }
-  | { $: "node"; tag: number; xs: Atom[] }
+  | { $: "node"; tag: number; xs: Atom[]; packed?: boolean }
   /** 2^depth cells. */
   | { $: "array"; xs: Atom[] }
   | { $: "clo"; code: DefId; xs: Atom[] }
@@ -26,7 +26,7 @@ export type Rec = { tag: number; fields: (Shape | null)[] };
 
 export type Test =
   /** `binds` holds the fields kept at run time; none means an immediate. */
-  | { $: "ctor"; tag: number; binds: Local[] }
+  | { $: "ctor"; tag: number; binds: Local[]; packed?: boolean }
   | { $: "zero" }
   | { $: "succ"; pred: Local }
   | { $: "bits"; low: Local; rest: Local }

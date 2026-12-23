@@ -41,7 +41,7 @@ export function reuse(p: Program<"owned">): Program<"owned"> {
       case "again":
       case "absurd": return b;
       case "if": {
-        const n = b.t.$ === "ctor" ? b.t.binds.length : 0;
+        const n = b.t.$ === "ctor" && !b.t.packed ? b.t.binds.length : 0;
         const have = spares.get(n) ?? [];
         const no = b.no && go(b.no, spares);
         if (n === 0 || b.how !== "take" || most(b.yes, n) <= have.length) return { ...b, yes: go(b.yes, spares), no };
@@ -59,7 +59,7 @@ export function reuse(p: Program<"owned">): Program<"owned"> {
 
 /** The number of fields of the node that e builds. */
 function built(e: Rhs): number | null {
-  return (e.$ === "node" || e.$ === "clo") && e.xs.length > 0 ? e.xs.length : null;
+  return ((e.$ === "node" && !e.packed) || e.$ === "clo") && e.xs.length > 0 ? e.xs.length : null;
 }
 
 const MOST = new WeakMap<Owned, Map<number, number>>();

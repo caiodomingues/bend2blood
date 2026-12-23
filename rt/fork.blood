@@ -11,7 +11,10 @@ const MAX_THREADS: u64 = 64
 // too deep on one goes to the main thread, whose stack is far larger. It takes
 // such calls whenever it waits, and it waits for every job before it ends.
 const WORKER_DEPTH: u64 = 8000
-const NO_LIMIT: u64 = 18446744073709551615
+const NO_LIMIT: u64 = 4611686018427387904
+/// How many calls may still nest is a parameter of the calls that count. It
+/// wraps below 0, so then it is at least this.
+const BELOW_ZERO: u64 = 9223372036854775808
 
 // A job is a node: a closure, its argument, and the answer.
 const PENDING: u64 = 18446744073709551615
@@ -37,14 +40,14 @@ pub fn open_thread(m: Mem, id: u64) -> Lane {
     let l = open()
     l.id = id
     l.max_forks = if m.jobs.threads > 1 { SLOTS } else { 0 }
-    l.max_depth = if id == 0 { NO_LIMIT } else { WORKER_DEPTH }
+    l.levels = if id == 0 { NO_LIMIT } else { WORKER_DEPTH }
     l
 }
 
-@inline pub fn can_fork(l: Lane) -> bool { l.forks < l.max_forks }
-@inline pub fn deeper(mut l: Lane) { l.depth = l.depth.wrapping_add(1) }
-@inline pub fn shallower(mut l: Lane) { l.depth = l.depth.wrapping_sub(1) }
-@inline pub fn too_deep(l: Lane) -> bool { l.depth > l.max_depth }
+@inline(always) pub fn can_fork(l: Lane) -> bool { l.forks < l.max_forks }
+@inline(always) pub fn levels(l: Lane) -> u64 { l.levels }
+@inline(always) pub fn deeper(d: u64) -> u64 { d.wrapping_sub(1) }
+@inline(always) pub fn too_deep(d: u64) -> bool { d >= BELOW_ZERO }
 
 priv fn new_job(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {
     let job: u64 = alloc(m, mut l, 0, 3)
@@ -71,7 +74,7 @@ pub fn withdraw_offer(m: Mem, mut l: Lane, job: u64) -> bool {
 }
 
 /// The oldest job of another thread, or 0.
-pub fn steal(m: Mem, l: Lane) -> u64 {
+pub fn steal(m: Mem, l: Lane, d: u64) -> u64 {
     if l.id == 0 {
         for i in 1..m.jobs.threads {
             let job: u64 = grab(m.jobs.deep.view_of(), i)
@@ -79,7 +82,7 @@ pub fn steal(m: Mem, l: Lane) -> u64 {
         }
     }
     // a worker that waits near its limit has no room for another job
-    if l.max_depth != NO_LIMIT && l.depth > WORKER_DEPTH / 2 { return 0 }
+    if l.id != 0 && (too_deep(d) || d < WORKER_DEPTH / 2) { return 0 }
     for i in 1..m.jobs.threads {
         let other: u64 = (l.id + i) % m.jobs.threads
         for s in 0..SLOTS {

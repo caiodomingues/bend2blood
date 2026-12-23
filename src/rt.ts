@@ -4,7 +4,7 @@ import * as path from "node:path";
 export const RT_DIR = path.join(import.meta.dir, "..", "rt");
 
 /** `// bend <def> <hash>` above a function makes it the native version of that def. */
-export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline )?pub fn (\w+)\(([^)]*)\)/gm;
+export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline(?:\(always\))? )?pub fn (\w+)\(([^)]*)\)/gm;
 
 /** `// bend ctor <name>` above a constant makes it the tag of that constructor. */
 const CTOR = /^\/\/ bend ctor (\S+)\npub const \w+: u64 = (\d+)/gm;

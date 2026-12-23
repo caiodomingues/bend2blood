@@ -1,3 +1,4 @@
+import { call_graph, exits, repeats } from "./calls.ts";
 import type { Atom, Body, Call, Def, DefId, Local, Program, Rhs } from "./ir.ts";
 import type { Runtime } from "./rt.ts";
 
@@ -7,8 +8,8 @@ export type PrintOptions = {
   debug: boolean;
 };
 
-/** The heap is reserved, not touched: 2^30 words is 8 GiB of address space. */
-const HEAP_WORDS = 2 ** 30;
+/** The heap is reserved, not touched: 8 GiB of address space. */
+const HEAP_WORDS = "rt.WORDS";
 /** Without reuse a long program would fill the memory of the machine. */
 const DEBUG_WORDS = 2 ** 27;
 /** Bytes reserved for recursion. An endless one touches all of it before it stops. */
@@ -16,21 +17,29 @@ const STACK = 2 ** 32;
 const DEBUG_STACK = 2 ** 30;
 /** Blood's compiler fails on a match with many hundreds of arms. */
 const DISPATCH = 128;
+const NONE: ReadonlySet<DefId> = new Set();
+/** One thread runs everything, with a stack that needs no limit. */
+const NO_FORKS = { depths: NONE, checks: NONE, forking: NONE };
 
 export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map<string, string> {
   const fns = new Map(p.defs.map((d, i) => [d.id, `f${i}`]));
   const code = new Map(p.codes.map((id, i) => [id, i]));
-  const forks = has_forks(p);
-  const rec = forks ? recursive(p) : new Set<DefId>();
-  if (forks) {
-    for (const d of p.defs) if (rec.has(d.id) && d.params.length > 0 && !code.has(d.id)) code.set(d.id, code.size);
-  }
+  const calls = call_graph(p);
+  const forks = calls.branches.size > 0;
+  const { depths, checks, forking } = forks ? calls : NO_FORKS;
+  // what a thread hands over is a closure
+  for (const d of p.defs) if (checks.has(d.id) && !code.has(d.id)) code.set(d.id, code.size);
   const codes = [...code.keys()];
   const lent = new Map(p.defs.map((d) => [d.id, d.lent]));
   const atom = (a: Atom) => a.$ === "word" ? `${a.n}u64` : `v${a.v}`;
 
-  /** Whether the def being printed reads the heap through w. */
+  /** Whether the function being printed reads the heap through w. */
   let views = false;
+  /**
+   * Whether it is the copy of a def for when all slots for offers are taken.
+   * None gets free before that call ends, so nothing below it can fork.
+   */
+  let plain = false;
   const words = () => {
     views = true;
     return "w";
@@ -40,8 +49,8 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   function rhs(e: Rhs, name: string, into: Local | null = null): [string[], string] {
     const args = (xs: Atom[]) => xs.map((a) => ", " + atom(a)).join("");
     const node = (tag: number, xs: Atom[]): [string[], string] => [[
-      `let ${name}: u64 = rt.${into === null ? "alloc(m, mut l" : `alloc_in(m, mut l, v${into}`}, ${tag}, ${xs.length})`,
-      ...xs.map((a, i) => `rt.put(m, ${name}, ${i}, ${atom(a)})`),
+      `let ${name}: u64 = rt.${into === null ? `new(m, ${words()}, mut l` : `renew(${words()}, v${into}`}, ${tag}, ${xs.length})`,
+      ...xs.map((a, i) => `rt.set(w, ${name}, ${i}, ${atom(a)})`).reverse(),
     ], name];
     switch (e.$) {
       case "atom": return [[], atom(e.a)];
@@ -49,7 +58,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
       case "borrow":
       case "op": return [[], `rt.${e.op}(${[...(rt.uses_words(e.op) ? [words()] : rt.uses_heap(e.op) ? ["m, mut l"] : []), ...e.xs.map(atom)].join(", ")})`];
       case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
-      case "node": return node(e.tag, e.xs);
+      case "node": return e.packed ? [[], `rt.pack(${e.tag}, ${atom(e.xs[0])})`] : node(e.tag, e.xs);
       case "array": return [[
         `let ${name}: u64 = rt.array(m, mut l, ${Math.log2(e.xs.length)})`,
         ...e.xs.map((a, i) => `rt.put(m, ${name}, ${i}, ${atom(a)})`),
@@ -58,15 +67,15 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const id = code.get(e.code)!;
         return e.xs.length === 0 ? [[], `${id}u64`] : node(id, e.xs);
       }
-      case "call": return [[], `${fns.get(e.f)}(m, mut l${args(e.xs)})`];
-      case "apply": return [[], `apply(m, mut l${args(e.xs)})`];
+      case "call": return [[], called(e.f, args(e.xs), "rt.deeper(d)")];
+      case "apply": return [[], `apply(m, mut l${forks ? ", rt.deeper(d)" : ""}${args(e.xs)})`];
     }
   }
 
-  /** Runs a call in the sight of the depth counter, if it can lead back here. */
-  function deeper(d: DefId, e: Rhs, s: string): string[] {
-    return rec.has(d) && (e.$ === "call" ? rec.has(e.f) : e.$ === "apply") ? ["rt.deeper(mut l)", s, "rt.shallower(mut l)"] : [s];
-  }
+  /** levels: how many calls may still nest. */
+  const called = (f: DefId, args: string, levels: string) =>
+    `${name_of(f)}(m, mut l${depths.has(f) ? `, ${levels}` : ""}${args})`;
+  const name_of = (f: DefId) => (plain && forking.has(f) ? "s" : "") + fns.get(f);
 
   /** A closure owns what it holds, so what is lent to the call gets a reference. */
   function closure(c: Call, name: string): string[] {
@@ -76,40 +85,24 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     return [...keeps, ...(pre.length === 0 ? [`let ${name}: u64 = ${x}`] : pre)];
   }
 
-  function block(d: DefId, b: Body<"owned">, out: string[]): void {
+  function block(b: Body<"owned">, out: string[]): void {
     for (;;) {
       switch (b.$) {
         case "let": {
           const [pre, x] = rhs(b.e, `v${b.v}`, b.into);
           out.push(...pre);
-          if (pre.length === 0) out.push(...deeper(d, b.e, `let v${b.v}: u64 = ${x}`));
+          if (pre.length === 0) out.push(`let v${b.v}: u64 = ${x}`);
           b = b.k;
           continue;
         }
-        case "lets": {
-          const vs = b.vs.map((v) => `v${v}`);
-          out.push(...deeper(d, b.e, `let ${tuple(vs)}${vs.length === 1 ? ": u64" : ""} = ${rhs(b.e, "")[1]}`));
+        case "lets":
+          out.push(`let ${tuple(b.vs.map((v) => `v${v}`))}${b.vs.length === 1 ? ": u64" : ""} = ${rhs(b.e, "")[1]}`);
           b = b.k;
           continue;
-        }
-        case "fork": {
-          const rest = b.calls.slice(1).map((c, i) => ({ c, v: b.$ === "fork" ? b.vs[i + 1] : 0 }));
-          for (const { c, v } of rest) {
-            out.push(
-              `let j${v}: u64 = 0`, "if rt.can_fork(l) {", ...closure(c, `c${v}`),
-              `j${v} = rt.offer(m, mut l, c${v}, ${atom(c.xs.at(-1)!)})`, "}",
-            );
-          }
-          out.push(...deeper(d, b.calls[0], `let v${b.vs[0]}: u64 = ${rhs(b.calls[0], "")[1]}`));
-          for (const { c, v } of rest.reverse()) {
-            out.push(
-              `let v${v}: u64 = 0`, `if j${v} == 0 {`, ...deeper(d, c, `v${v} = ${rhs(c, "")[1]}`),
-              "} else {", ...deeper(d, c, `v${v} = join(m, mut l, j${v})`), "}",
-            );
-          }
+        case "fork":
+          fork(b.vs, b.calls, out);
           b = b.k;
           continue;
-        }
         case "keep":
           out.push(`rt.keep(m, v${b.v}, ${b.n})`);
           b = b.k;
@@ -119,7 +112,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           b = b.k;
           continue;
         case "drop":
-          out.push(`rt.drop(m, mut l, v${b.v}, ${b.n})`);
+          out.push(`rt.give(m, ${words()}, mut l, v${b.v}, ${b.n})`);
           b = b.k;
           continue;
         case "ret": {
@@ -137,14 +130,14 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           // Blood's parser limits how deep blocks can nest, so the deeper
           // branch goes after the block instead of inside it.
           const yes = [...test_lets(b.s, b.t, b.how, b.spare)];
-          block(d, b.yes, yes);
+          block(b.yes, yes);
           if (!b.no) {
             out.push(...yes);
             return;
           }
           if (depth(b.yes) > depth(b.no)) {
             const orelse: string[] = [];
-            block(d, b.no, orelse);
+            block(b.no, orelse);
             out.push(`if !(${test(b.s, b.t)}) {`, ...orelse, "}", ...yes);
             return;
           }
@@ -156,6 +149,27 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     }
   }
 
+  /** Offers all calls but the first, runs that one, then runs or awaits the others. */
+  function fork(vs: Local[], calls: Call[], out: string[]): void {
+    const go = (c: Call) => rhs(c, "")[1];
+    if (plain) return void out.push(...vs.map((v, i) => `let v${v}: u64 = ${go(calls[i])}`));
+    const rest = calls.slice(1).map((c, i) => ({ c, v: vs[i + 1] }));
+    out.push(...vs.map((v) => `let v${v}: u64 = 0`), "if rt.can_fork(l) {");
+    for (const { c, v } of rest) {
+      out.push(
+        `let j${v}: u64 = 0`, "if rt.can_fork(l) {", ...closure(c, `c${v}`),
+        `j${v} = rt.offer(m, mut l, c${v}, ${atom(c.xs.at(-1)!)})`, "}",
+      );
+    }
+    out.push(`v${vs[0]} = ${go(calls[0])}`);
+    for (const { c, v } of rest.reverse()) {
+      out.push(`v${v} = if j${v} == 0 { ${go(c)} } else { join(m, mut l, rt.deeper(d), j${v}) }`);
+    }
+    plain = true;
+    out.push("} else {", ...vs.map((v, i) => `v${v} = ${go(calls[i])}`), "}");
+    plain = false;
+  }
+
   function test(s: Local, t: Extract<Body<"owned">, { $: "if" }>["t"]): string {
     switch (t.$) {
       case "zero": return `v${s} == 0`;
@@ -163,7 +177,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
       case "bits": return "true";
       case "leaf": return `rt.array_is_leaf(m, v${s})`;
       case "halves": return `!rt.array_is_leaf(m, v${s})`;
-      case "ctor": return t.binds.length === 0 ? `v${s} == ${t.tag}` : `rt.is_ctor(m, v${s}, ${t.tag})`;
+      case "ctor": return t.binds.length === 0 ? `v${s} == ${t.tag}` : `rt.${t.packed ? "is_packed" : "is_ctor"}(v${s}, ${t.tag})`;
     }
   }
 
@@ -181,37 +195,78 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           `let v${t.high}: u64 = rt.array_half(m, mut l, v${s}, 1)`,
           ...(how === "keep" ? [] : [`rt.sink(m, mut l, v${s})`]),
         ];
-      case "ctor":
-        return t.binds.length === 0 ? [] : [
+      case "ctor": {
+        if (t.packed) return [`let v${t.binds[0]}: u64 = rt.unpacked(v${s})`];
+        const n = t.binds.length;
+        return n === 0 ? [] : [
           ...kept,
-          ...t.binds.map((v, i) => `let v${v}: u64 = rt.field(m, v${s}, ${i})`),
-          ...(how === "read" ? [] : [spare === null ? `rt.unpack(m, mut l, v${s}, ${t.binds.length})` : `let v${spare}: u64 = rt.empty(m, mut l, v${s})`]),
+          ...t.binds.map((v, i) => `let v${v}: u64 = rt.get(${words()}, v${s}, ${i})`).reverse(),
+          ...(how === "read" ? [] : [spare === null ? `rt.unpack(m, w, mut l, v${s}, ${n})` : `let v${spare}: u64 = rt.clear(m, w, mut l, v${s}, ${n})`]),
         ];
+      }
     }
   }
 
+  /** The functions of a def. */
   function fn(d: Def<"owned">): string {
-    views = false;
-    const lines: string[] = [];
-    if (rec.has(d.id) && d.params.length > 0 && code.has(d.id)) {
-      const xs = d.params.map((v): Atom => ({ $: "var", v }));
-      const over = `rt.hand_over(m, mut l, f, ${atom(xs.at(-1)!)})`;
-      lines.push("if rt.too_deep(l) {", ...closure({ $: "call", f: d.id, xs }, "f"), 
-        ...(d.many === null ? [`return ${over}`] : [`let r: u64 = ${over}`, ...unpacked("r", d.many), `return ${tuple(names(d.many))}`]), "}");
+    const out = [...(checks.has(d.id) ? [handed_over(d)] : []), ...entered(d)];
+    if (forking.has(d.id)) {
+      plain = true;
+      out.push(...entered(d));
+      plain = false;
     }
-    block(d.id, d.body, lines);
-    const loops = lines.some((s) => s.startsWith("continue("));
-    const params = d.params.map((v) => `, ${loops ? "p" : "v"}${v}: u64`).join("");
-    const inner = lines.join("\n");
+    return `// ${d.id}\n${out.join("\n")}`;
+  }
+
+  function func(attr: string, name: string, d: Def<"owned">, p: "v" | "p", first: string[], lines: () => string[]): string {
+    views = false;
+    const inner = lines();
     // loaded once, since LLVM would load it again after every write in a loop
-    const view = views ? ["let w: [std.sync.Atomic<u64>] = rt.words(m)"] : [];
+    const view = views ? [`let w: [std.sync.Atomic<u64>] = rt.words(m)`] : [];
     return [
-      `// ${d.id}`,
-      `fn ${fns.get(d.id)}(m: rt.Mem, mut l: rt.Lane${params}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
-      ...view,
-      loops ? `loop (${d.params.map((v) => `v${v}: u64 = p${v}`).join(", ")}) {\n${inner}\n}` : inner,
-      "}",
+      `${attr}fn ${name}(m: rt.Mem, mut l: rt.Lane${depths.has(d.id) ? ", d: u64" : ""}${d.params.map((v) => `, ${p}${v}: u64`).join("")}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
+      ...first, ...view, ...inner, "}",
     ].join("\n");
+  }
+
+  /** Runs a call that is too deep for this thread on the main one. */
+  function handed_over(d: Def<"owned">): string {
+    const xs = d.params.map((v): Atom => ({ $: "var", v }));
+    const over = `rt.hand_over(m, mut l, f, ${atom(xs.at(-1)!)})`;
+    return func("@inline(never) ", `${fns.get(d.id)}_deep`, d, "v", ["let _ = d"], () => [
+      ...closure({ $: "call", f: d.id, xs }, "f"),
+      ...(d.many === null ? [`return ${over}`] : [`let r: u64 = ${over}`, ...unpacked("r", d.many), `return ${tuple(names(d.many))}`]),
+    ]);
+  }
+
+  /** The def itself. Its short ways out are copied into the callers, so those need no call. */
+  function entered(d: Def<"owned">): string[] {
+    const name = name_of(d.id);
+    const cut = calls.cyclic.has(d.id) ? exits(d, calls.cyclic) : null;
+    if (!cut) return [whole(calls.inlined.has(d.id) || (plain && calls.branches.has(d.id) && !checks.has(d.id)) ? "@inline(always) " : "", name, d, d.body)];
+    const args = `${depths.has(d.id) ? ", d" : ""}${d.params.map((v) => `, v${v}`).join("")}`;
+    return [
+      func("@inline(always) ", name, d, "v", [], () => [
+        ...cut.tests.flatMap(({ s, t, yes, how, spare, body }) => {
+          const side = yes ? test_lets(s, t, how, spare) : [];
+          block(body, side);
+          return [`if ${yes ? test(s, t) : `!(${test(s, t)})`} {`, ...side, "}"];
+        }),
+        `return ${name}_rest(m, mut l${args})`,
+      ]),
+      whole("@inline(never) ", `${name}_rest`, d, cut.rest),
+    ];
+  }
+
+  function whole(attr: string, name: string, d: Def<"owned">, b: Body<"owned">): string {
+    const loops = repeats(b);
+    const p = loops ? "p" : "v";
+    const deep = checks.has(d.id) ? [`if rt.too_deep(d) { return ${fns.get(d.id)}_deep(m, mut l, d${d.params.map((v) => `, ${p}${v}`).join("")}) }`] : [];
+    return func(attr, name, d, p, deep, () => {
+      const lines: string[] = [];
+      block(b, lines);
+      return loops ? [`loop (${d.params.map((v) => `v${v}: u64 = p${v}`).join(", ")}) {`, ...lines, "}"] : lines;
+    });
   }
 
   function answer(d: Def<"owned">, call: string): string[] {
@@ -228,20 +283,20 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const d = p.defs.find((d) => d.id === id)!;
         const caps = d.params.length - 1;
         const cs = [...Array(caps).keys()];
-        const call = `${fns.get(id)}(m, mut l${cs.map((c) => `, c${c}`).join("")}, x)`;
+        const call = called(id, `${cs.map((c) => `, c${c}`).join("")}, x`, "d");
         return caps === 0 && d.many === null && d.lent.size === 0 ? `${at + i} => ${call}` : [
           `${at + i} => {`,
           ...cs.map((c) => `let c${c}: u64 = rt.field(m, f, ${c})`),
-          ...(caps === 0 ? [] : [`rt.unpack(m, mut l, f, ${caps})`]),
+          ...(caps === 0 ? [] : [`rt.unpack(m, rt.words(m), mut l, f, ${caps})`]),
           ...answer(d, call), "}",
         ].join("\n");
       });
-      groups.push(`fn apply${groups.length}(m: rt.Mem, mut l: rt.Lane, k: u64, f: u64, x: u64) -> u64 needs { rt.Sys } {\nmatch k {\n${arms.join("\n")}\n_ => rt.absurd()\n}\n}`);
+      groups.push(`fn apply${groups.length}(m: rt.Mem, mut l: rt.Lane${forks ? ", d: u64" : ""}, k: u64, f: u64, x: u64) -> u64 needs { rt.Sys } {\nmatch k {\n${arms.join("\n")}\n_ => rt.absurd()\n}\n}`);
     }
-    const pick = groups.map((_, i) => `${i} => apply${i}(m, mut l, k, f, x)`).join("\n");
+    const pick = groups.map((_, i) => `${i} => apply${i}(m, mut l${forks ? ", d" : ""}, k, f, x)`).join("\n");
     return `${groups.join("\n")}
-fn apply(m: rt.Mem, mut l: rt.Lane, f: u64, x: u64) -> u64 needs { rt.Sys } {
-let k: u64 = rt.tag(m, f)
+fn apply(m: rt.Mem, mut l: rt.Lane${forks ? ", d: u64" : ""}, f: u64, x: u64) -> u64 needs { rt.Sys } {
+let k: u64 = rt.tag(f)
 match k / ${DISPATCH} {
 ${pick}
 _ => rt.absurd()
@@ -251,9 +306,11 @@ _ => rt.absurd()
 
   function run(): string {
     const e = p.entry;
-    const main = `${fns.get(e.main)}(m, mut l)`;
+    const levels = "rt.levels(l)";
+    const main = called(e.main, "", levels);
+    const at = forks ? `, ${levels}` : "";
     if (e.$ === "value") {
-      return `let r: u64 = ${main}\nlet _ = ${fns.get(e.show)}(m, mut l, r)\nreturn 0`;
+      return `let r: u64 = ${main}\nlet _ = ${called(e.show, ", r", levels)}\nreturn 0`;
     }
     const effects = p.effects.map((x) => {
       const fn = rt.effect_fn(x.name);
@@ -271,7 +328,7 @@ _ => rt.absurd()
         "rt.queue(mut io, k, r)",
         "break",
         "}",
-        "op = apply(m, mut l, k, r)", "}",
+        `op = apply(m, mut l${at}, k, r)`, "}",
       ].join("\n");
     });
     return `let io = rt.Loop.new()
@@ -280,13 +337,13 @@ rt.spawn(mut io, start)
 while rt.next(m, mut l, mut io) is .Some(step) {
 let (f, x) = step
 if x == rt.START {
-f = apply(m, mut l, f, 0)
+f = apply(m, mut l${at}, f, 0)
 x = ${code.get(e.emit)}
 }
-let op: u64 = apply(m, mut l, f, x)
+let op: u64 = apply(m, mut l${at}, f, x)
 let turn: u64 = rt.TURN
 loop {
-match rt.tag(m, op) {
+match rt.tag(op) {
 rt.EMIT => {
 rt.sink(m, mut l, op)
 rt.emitted(mut io)
@@ -371,7 +428,7 @@ const boxed = (call: string, n: number) => [
 ];
 const unpacked = (r: string, n: number) => [
   ...names(n).map((x, i) => `let ${x}: u64 = rt.field(m, ${r}, ${i})`),
-  `rt.unpack(m, mut l, ${r}, ${n})`,
+  `rt.unpack(m, rt.words(m), mut l, ${r}, ${n})`,
 ];
 
 const unchecked = (s: string) => s.replace("const CHECKED: bool = true", "const CHECKED: bool = false");
@@ -394,37 +451,37 @@ function depth(b: Body<"owned">): number {
   const hit = DEPTH.get(b);
   if (hit !== undefined) return hit;
   const n = b.$ === "if"
-    ? b.no ? fork(depth(b.yes), depth(b.no)) : depth(b.yes)
+    ? b.no ? nested(depth(b.yes), depth(b.no)) : depth(b.yes)
     : "k" in b ? depth(b.k) : 0;
   DEPTH.set(b, n);
   return n;
 }
 
-const fork = (a: number, b: number) => a === b ? a + 1 : Math.max(a, b);
+const nested = (a: number, b: number) => a === b ? a + 1 : Math.max(a, b);
 
-/** What each thread does with jobs. It calls apply, so it cannot live in rt. */
 /** What running effects may need. */
 const SERVICES = "rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random";
 
+/** What each thread does with jobs. It calls apply, so it cannot live in rt. */
 const WORK = `
-fn take_job(m: rt.Mem, mut l: rt.Lane) -> bool needs { rt.Sys } {
-let job: u64 = rt.steal(m, l)
+fn take_job(m: rt.Mem, mut l: rt.Lane, d: u64) -> bool needs { rt.Sys } {
+let job: u64 = rt.steal(m, l, d)
 if job == 0 { return false }
-let r: u64 = apply(m, mut l, rt.field(m, job, 0), rt.field(m, job, 1))
+let r: u64 = apply(m, mut l, d, rt.field(m, job, 0), rt.field(m, job, 1))
 rt.finish(m, job, r)
 true
 }
 
-fn join(m: rt.Mem, mut l: rt.Lane, job: u64) -> u64 needs { rt.Sys } {
+fn join(m: rt.Mem, mut l: rt.Lane, d: u64, job: u64) -> u64 needs { rt.Sys } {
 if rt.withdraw_offer(m, mut l, job) {
 let f: u64 = rt.field(m, job, 0)
 let x: u64 = rt.field(m, job, 1)
 rt.consume(m, mut l, job)
-return apply(m, mut l, f, x)
+return apply(m, mut l, d, f, x)
 }
 let tries: u64 = 0
 while !rt.is_done(m, job) {
-if take_job(m, mut l) { tries = 0 } else { rt.pause(mut tries) }
+if take_job(m, mut l, d) { tries = 0 } else { rt.pause(mut tries) }
 }
 rt.answer(m, mut l, job)
 }
@@ -433,48 +490,8 @@ fn work(m: rt.Mem, id: u64) needs { rt.Sys } {
 let l = rt.open_thread(m, id)
 let tries: u64 = 0
 while !rt.stopped(m) {
-if take_job(m, mut l) { tries = 0 } else { rt.pause(mut tries) }
+if take_job(m, mut l, rt.levels(l)) { tries = 0 } else { rt.pause(mut tries) }
 }
 rt.close(m, mut l)
 }
 `;
-
-function visit(b: Body<"owned">, f: (b: Body<"owned">) => void): void {
-  f(b);
-  if ("k" in b) visit(b.k, f);
-  if (b.$ === "if") {
-    visit(b.yes, f);
-    if (b.no) visit(b.no, f);
-  }
-}
-
-function has_forks(p: Program<"owned">): boolean {
-  let found = false;
-  for (const d of p.defs) visit(d.body, (b) => found ||= b.$ === "fork");
-  return found;
-}
-
-/** Defs that can call themselves again through others. A closure call may reach any code. */
-function recursive(p: Program<"owned">): Set<DefId> {
-  const APPLY = "";
-  const calls = new Map<DefId, Set<DefId>>([[APPLY, new Set(p.codes)]]);
-  for (const d of p.defs) {
-    const to = new Set<DefId>();
-    calls.set(d.id, to);
-    visit(d.body, (b) => {
-      const es = b.$ === "let" || b.$ === "lets" || b.$ === "ret" ? [b.e] : b.$ === "fork" ? b.calls : [];
-      for (const e of es) if (e.$ === "call") to.add(e.f); else if (e.$ === "apply") to.add(APPLY);
-    });
-  }
-  const reach = (from: DefId) => {
-    const seen = new Set<DefId>();
-    const todo = [...calls.get(from)!];
-    for (let k = todo.pop(); k !== undefined; k = todo.pop()) {
-      if (seen.has(k)) continue;
-      seen.add(k);
-      todo.push(...calls.get(k)!);
-    }
-    return seen;
-  };
-  return new Set(p.defs.filter((d) => reach(d.id).has(d.id)).map((d) => d.id));
-}

@@ -48,7 +48,7 @@ test "halves of a joined array are its parts" {
         let x5: u64 = list_of(m, mut l, 2)
         let high: u64 = array_new(m, mut l, 9, x5)
         let a: u64 = array_join(m, mut l, low, high)
-        assert tag(m, a) == 10
+        assert tag(a) == 10
         let h: u64 = array_half(m, mut l, a, 1)
         sink(m, mut l, a)
         assert field(m, array_peek(m, h, 511), 0) == 2
