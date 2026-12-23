@@ -2,7 +2,6 @@ namespace rt
 
 // Bend programs recurse as deep as their data, so they run on a thread with a
 // stack far larger than the main one. The system commits only the pages used.
-const STACK_BYTES: u64 = 68719476736
 
 /// Room for pthread_attr_t: 64 bytes on macOS, 56 on Linux.
 @repr(C) @derive(Copy)
@@ -16,10 +15,10 @@ pub extern service Threads {
 }
 
 /// Runs a C callback on a large stack and waits for it.
-pub fn start(entry: std.ffi.CFn<u64>) needs { Sys, Threads } {
+pub fn start(entry: std.ffi.CFn<u64>, stack_bytes: u64) needs { Sys, Threads } {
     let attr = ThreadAttr { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0 }
     let id: u64 = 0
-    let ready: bool = Threads.attr_init(mut attr) == 0 && Threads.attr_stack(mut attr, STACK_BYTES) == 0
+    let ready: bool = Threads.attr_init(mut attr) == 0 && Threads.attr_stack(mut attr, stack_bytes) == 0
         && Threads.create(mut id, mut attr, entry, 0) == 0
     if !ready { stop(b"cannot start a thread with a large stack") }
     let _ = Threads.join(id, .None)

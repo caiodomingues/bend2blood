@@ -6,14 +6,24 @@ export const RT_DIR = path.join(import.meta.dir, "..", "rt");
 /** `// bend <def> <hash>` above a function makes it the native version of that def. */
 export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline )?pub fn (\w+)\(([^)]*)\)/gm;
 
+/** `// bend ctor <name>` above a constant makes it the tag of that constructor. */
+const CTOR = /^\/\/ bend ctor (\S+)\npub const \w+: u64 = (\d+)/gm;
+
 export type Runtime = {
   /** Throws if the Bend body changed since the native version was written. */
   op(def: string, hash: () => string): string | null;
   effect(def: string): boolean;
   /** The Blood function for an effect. */
   effect_fn(def: string): string;
+  /** Tags of Base constructors that the runtime relies on. */
+  readonly ctors: ReadonlyMap<string, number>;
   /** True when the function takes the heap and the lane before its arguments. */
   uses_heap(fn: string): boolean;
+  /** True when the function also takes the event loop, and the continuation last. */
+  uses_loop(fn: string): boolean;
+  fails(fn: string): boolean;
+  /** C functions that the package must declare. */
+  readonly symbols: readonly string[];
   readonly files: ReadonlyMap<string, string>;
 };
 
@@ -26,10 +36,14 @@ export function runtime_read(): Runtime {
     }
   }
   const natives = new Map<string, { fn: string; hash: string }>();
-  const heap = new Set<string>();
+  const ctors = new Map<string, number>();
+  const heap = new Map<string, string>();
+  const symbols: string[] = [];
   for (const text of files.values()) {
     for (const [, def, hash, fn] of text.matchAll(NATIVE)) natives.set(def, { fn, hash });
-    for (const [, fn] of text.matchAll(/pub fn (\w+)\(m: Mem, mut l: Lane/g)) heap.add(fn);
+    for (const [, name, tag] of text.matchAll(CTOR)) ctors.set(name, Number(tag));
+    for (const [head, fn] of text.matchAll(/pub fn (\w+)\(_?m: Mem, mut _?l: Lane.*/g)) heap.set(fn, head);
+    for (const [, c] of text.matchAll(/^ +fn .* = "(\w+)";$/gm)) symbols.push(c);
   }
   const effect_fn = (def: string) => "eff_" + def.replaceAll(".", "_").toLowerCase();
   return {
@@ -43,7 +57,11 @@ export function runtime_read(): Runtime {
     },
     effect: (def) => heap.has(effect_fn(def)),
     effect_fn,
+    ctors,
     uses_heap: (fn) => heap.has(fn),
+    uses_loop: (fn) => heap.get(fn)!.includes("mut io: Loop"),
+    fails: (fn) => heap.get(fn)!.includes(" fails "),
+    symbols,
     files,
   };
 }

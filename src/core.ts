@@ -16,6 +16,8 @@ export class Rejected extends Error {}
 export class Unsupported extends Error {}
 
 const EFFECT_TAG = 1000;
+/** Numbers for the variables that the printer opens, above any that Bend uses. */
+const SHOW_VARS = 2 ** 40;
 const ZERO: Atom = { $: "word", n: 0n };
 /** Datatypes whose one field is itself a word, so the constructor is free. */
 const NEWTYPES = new Set(["U32", "F32", "Chr"]);
@@ -253,7 +255,8 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     if (NEWTYPES.has(t.k)) return body(env, t.h, [s0, ...rest], self);
     const { tag, fields } = ctor(t.k);
     const out: Pending = [];
-    const s = s0.$ === "var" ? s0 : bind(out, { $: "atom", a: s0 }, true) as Extract<Atom, { $: "var" }>;
+    const s = (book.ctrs[t.k].f === "IO.OP" ? bind(out, { $: "op", op: "plain_step", xs: [s0] })
+      : s0.$ === "var" ? s0 : bind(out, { $: "atom", a: s0 }, true)) as Extract<Atom, { $: "var" }>;
     const other = strip(t.m);
     const orelse = other.$ === "Efq" ? null : body(env, other, [s, ...rest], self);
     const arm = (test: Extract<Raw, { $: "if" }>["t"], fs: Atom[]): Raw =>
@@ -364,28 +367,106 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   // -----
 
   function entry(): Program<"raw">["entry"] {
+    for (const [k, tag] of rt.ctors) {
+      if (book.ctrs[k] && ctor(k).tag !== tag) throw new Error(`Base changed the order of ${k}: update rt/ctors.blood`);
+    }
     const main = book.tlds.main;
     if (main?.$ !== "Def") throw new Unsupported("a file without main");
-    const { ret: T, doms: ds } = Bend.tele_unbind(book, main.T);
-    const ret = Bend.term_wnf(book, T);
+    const T = Bend.term_wnf(book, main.T);
+    const { ret, doms: ds } = Bend.tele_unbind(book, T);
     if (ret.$ === "ADT" && ret.k === "IO.OP" && ds.length === 2) {
       if (main.n !== 0) throw new Unsupported("a main that takes parameters");
       const x = local();
-      const emitTag = ctor("Emit").tag;
-      const emit = code("emit", () => ({ params: [x], body: { $: "ret", e: { $: "node", tag: emitTag, xs: [ref(x)] } } }));
-      return { $: "io", main: def("main"), emit, emitTag, haltTag: ctor("Halt").tag, exitTag: ctor("Exit").tag };
+      const emit = code("emit", () => ({ params: [x], body: { $: "ret", e: { $: "node", tag: ctor("Emit").tag, xs: [ref(x)] } } }));
+      return { $: "io", main: def("main"), emit };
     }
-    if (ds.length === 0 && ret.$ === "ADT" && (ret.k === "U32" || ret.k === "Nat")) {
-      return { $: "value", main: def("main"), show: ret.k };
+    const x = local();
+    const show = need("show main", () => {
+      const out: Pending = [];
+      show_value(out, T, ref(x), "");
+      write(out, "\n");
+      return { params: [x], body: wrap(out, { $: "ret", e: { $: "atom", a: ZERO } }) };
+    });
+    return { $: "value", main: def("main"), show };
+  }
+
+  // Show: writes a value in Bend's own syntax, by its type
+  // ----
+
+  let opened = SHOW_VARS;
+
+  const write = (out: Pending, s: string) => write_text(out, bind(out, { $: "text", s }));
+  const write_text = (out: Pending, a: Atom) => bind(out, { $: "op", op: "show_out", xs: [a] }, true);
+
+  /** `inside` is the bracket of a list or tuple whose rest this value is. */
+  function show_value(out: Pending, T: Term, x: Atom, inside: string): void {
+    const t = Bend.term_wnf(book, T);
+    const via = (k: string, ...xs: Atom[]) => bind(out, call(k, xs));
+    if (t.$ === "Rwt") return show_value(out, t.f, x, inside);
+    if (t.$ === "Eql") return void write(out, "{==}");
+    if (t.$ !== "ADT" || t.k === "IO.OP" || book.tlds[t.k]?.$ !== "ADT") {
+      const text = Bend.term_show(Bend.term_lower(T)).replace(/\s+/g, " ").slice(0, 60);
+      throw new Unsupported(`printing a value of type ${text}`);
     }
-    throw new Unsupported(`printing a main of type ${Bend.term_show(Bend.term_lower(ret)).replace(/\s+/g, " ").slice(0, 60)}`);
+    switch (t.k) {
+      case "U32": return void write_text(out, via("U32.show", x));
+      case "F32": return void write_text(out, via("F32.show.dot", via("F32.show", x)));
+      case "String": return void write_text(out, via("String.quote", x));
+      case "Nat":
+        write_text(out, via("Nat.show", x));
+        return void write(out, "n");
+      case "Char":
+        write(out, "'");
+        write_text(out, via("Char.quote", { $: "word", n: 39n }, x));
+        return void write(out, "'");
+    }
+    // opened variables get fresh numbers, so they are renamed in the key
+    const names = new Map<string, string>();
+    const key = Bend.term_key(Bend.term_lower(t)).replace(/\d{10,}/g, (v) => {
+      if (!names.has(v)) names.set(v, `v${names.size}`);
+      return names.get(v)!;
+    });
+    const f = need(`show ${key} ${inside}`, () => {
+      const v = local(word_type(t));
+      return { params: [v], body: show_ctors(t, v, inside) };
+    });
+    bind(out, { $: "call", f, xs: [x] }, true);
+  }
+
+  function show_ctors(t: Of<"ADT">, v: Local, inside: string): Raw {
+    const end: Raw = { $: "ret", e: { $: "atom", a: ZERO } };
+    if (t.k === "Array") {
+      const out: Pending = [];
+      const xs = bind(out, { $: "op", op: "array_to_list", xs: [ref(v)] });
+      show_value(out, Bend.ADT("List", [Bend.Qnt(), t.x[0]]) as Term, xs, "");
+      return wrap(out, end);
+    }
+    const adt = book.tlds[t.k] as Extract<Bend.TLD, { $: "ADT" }>;
+    return adt.c.reduceRight<Raw | null>((rest, c) => {
+      const out: Pending = [];
+      const binds: Local[] = [];
+      const open = c.k === "Tuple" ? "(" : c.k === "Con" || c.k === "Nil" ? "[" : "{";
+      if (open === "{") write(out, Bend.name_key(c.k) + "{");
+      else if (open !== inside) write(out, open);
+      let tel = Bend.tele_fill(book, c.T, t.x, Bend.ctx_nil());
+      for (let i = 0, d = Bend.tele_open(book, tel); d; i += 1, d = Bend.tele_open(book, tel)) {
+        if (d.q.$ === "None") throw new Unsupported("printing a constructor with an erased field");
+        if (open === "[" ? i === 0 && inside === open : i > 0) write(out, ", ");
+        const field = local(word_type(d.A));
+        binds.push(field);
+        show_value(out, d.A, ref(field), i === 1 && open !== "{" ? open : "");
+        opened += 1;
+        tel = d.B(Bend.Var(d.k, opened));
+      }
+      if (open === "{" || open !== inside) write(out, { "(": ")", "[": "]", "{": "}" }[open]);
+      return { $: "if", s: v, t: { $: "ctor", tag: ctor(c.k).tag, binds }, yes: wrap(out, end), no: rest };
+    }, null) ?? { $: "absurd" };
   }
 
   const start = entry();
   for (let job = queue.shift(); job; job = queue.shift()) job();
   return {
     defs, codes, words, effects: [...effects.values()], entry: start,
-    text: { nil: ctor("SNil").tag, con: ctor("SCon").tag },
   };
 }
 

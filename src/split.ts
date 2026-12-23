@@ -1,24 +1,25 @@
-import { type Atom, type Body, type Def, type Program, free } from "./ir.ts";
+import { type Atom, type Body, type Def, type Program, free, test_binds } from "./ir.ts";
 
-/** Blood refuses a function whose branches run longer than its resolver's depth limit. */
-const MAX_TESTS = 48;
+/** Blood's resolver refuses 192 nested levels, and a binding can take two. */
+const MAX_DEPTH = 64;
 
-/** Moves the rest of a long chain of tests into a def of its own. */
+/** Moves the rest of a long body into a def of its own. */
 export function split(p: Program<"raw">): Program<"raw"> {
   const defs: Def<"raw">[] = [];
 
   function split_def(d: Def<"raw">): void {
     let parts = 0;
-    const go = (b: Body<"raw">, tests: number): Body<"raw"> => {
-      if (b.$ === "let") return { ...b, k: go(b.k, tests) };
-      if (b.$ !== "if") return b;
-      if (tests === MAX_TESTS) {
+    const go = (b: Body<"raw">, depth: number): Body<"raw"> => {
+      if (b.$ !== "let" && b.$ !== "if") return b;
+      if (depth >= MAX_DEPTH) {
         const id = `${d.id} part ${++parts}`;
         const params = [...free(b)];
         split_def({ id, params, body: calls_back(b, d.id) });
         return { $: "ret", e: { $: "call", f: id, xs: params.map((v): Atom => ({ $: "var", v })) } };
       }
-      return { ...b, yes: go(b.yes, tests + 1), no: b.no && go(b.no, tests + 1) };
+      if (b.$ === "let") return { ...b, k: go(b.k, depth + 1) };
+      const inner = depth + 1 + test_binds(b.t).length;
+      return { ...b, yes: go(b.yes, inner), no: b.no && go(b.no, inner) };
     };
     defs.push({ ...d, body: go(d.body, 0) });
   }

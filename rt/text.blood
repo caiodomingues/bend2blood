@@ -1,0 +1,54 @@
+namespace rt
+
+/// A Bend String from UTF-8.
+pub fn text(m: Mem, mut l: Lane, s: str) -> u64 needs { Sys } {
+    let chars: Vec<u64> = []
+    for c in s.chars() { chars.push(c.to_u64()) }
+    let out: u64 = SNIL
+    let i: u64 = chars.len()
+    while i > 0 {
+        i -= 1
+        out = cons(m, mut l, SCON, chars[i], out)
+    }
+    out
+}
+
+/// Consumes a Bend String. A code that is no Unicode scalar becomes U+FFFD.
+pub fn take_text(m: Mem, mut l: Lane, s: u64) -> std.bytes.Bytes needs { Sys } {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = s
+    while is_node(at) {
+        push_char(mut out, field(m, at, 0))
+        let next: u64 = field(m, at, 1)
+        consume(m, mut l, at)
+        at = next
+    }
+    out
+}
+
+priv fn push_char(mut out: std.bytes.Bytes, code: u64) {
+    let c: u64 = if (code >= 0xD800 && code < 0xE000) || code > 0x10FFFF { 0xFFFD } else { code }
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+        return
+    }
+    if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6u64)).to_u8())
+    } else {
+        if c < 0x10000 {
+            out.push_byte((0xE0 | (c >> 12u64)).to_u8())
+        } else {
+            out.push_byte((0xF0 | (c >> 18u64)).to_u8())
+            out.push_byte((0x80 | ((c >> 12u64) & 63)).to_u8())
+        }
+        out.push_byte((0x80 | ((c >> 6u64) & 63)).to_u8())
+    }
+    out.push_byte((0x80 | (c & 63)).to_u8())
+}
+
+/// Writes a Bend String to standard output, for a main that is a plain value.
+pub fn show_out(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys } {
+    let out = take_text(m, mut l, s)
+    if Sys.write(1, out.view_of()) < 0 { quit(1) }
+    UNIT
+}

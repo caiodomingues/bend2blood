@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 const ROOT = path.join(import.meta.dir, "..");
 const TESTS = path.join(ROOT, "vendor/bend2/tests");
 const KNOWN = path.join(import.meta.dir, "known.tsv");
-const SUITES = ["run", "compile", "reg", "base", "eval"];
+const SUITES = ["run", "compile", "reg", "base", "eval", "io"];
 /** Output of the checker itself, not of a compiled program. */
 const CHECKER = /SOME PROOFS|ALL PROOFS|^Error/m;
 
@@ -39,23 +39,27 @@ function run(cmd: string[], cwd: string, seconds: number): Promise<{ code: numbe
 
 const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replace(/\s+/g, " ").slice(0, 140);
 
-async function check(name: string, dir: string): Promise<Result> {
+async function check(name: string, dir: string, flags = ["--debug"]): Promise<Result> {
   const file = path.join(TESTS, name + ".bend");
   const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
   const want = lines.map((l) => l.slice(2)).join("\n");
   if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
   const result = (status: Status, detail = ""): Result => ({ name, status, detail: brief(detail) });
 
-  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, "--debug"], ROOT, 60);
+  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, ...flags], ROOT, 60);
   if (c.code === 3) return result("unsupported", c.err.replace("bend2blood: not supported yet: ", ""));
   if (c.code === 1 && !c.err.includes("Bun v")) return result("rejected", c.err);
   if (c.code !== 0) return result("crash", c.err.match(/^.*[Ee]rror: .*$/m)?.[0] ?? c.err);
-  const b = await run(["blood", "build", "-o", "./out"], dir, 120);
+  const program = "./" + path.basename(name);
+  const b = await run(["blood", "build", "-o", program], dir, 120);
   if (b.code !== 0) return result("build", b.err || b.out);
-  const r = await run(["./out"], dir, 20);
-  if (r.err.includes("nodes leaked")) return result("leak", r.err);
-  const got = ((r.out + r.err).replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
-  return got === want ? result("pass") : result("diff", `exit ${r.code}, got ${brief(got).slice(0, 60)}, want ${brief(want).slice(0, 60)} ${r.err}`);
+  // one stream for both outputs, so that their order is kept
+  const r = await run(["sh", "-c", 'exec "$0" 2>&1', program], dir, 20);
+  if (r.out.includes("nodes leaked")) return result("leak", r.out);
+  // debug builds never reuse memory, so a long program may need a normal one
+  if (r.out.includes("out of memory") && flags.length > 0) return check(name, dir, []);
+  const got = (r.out.replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
+  return got === want ? result("pass") : result("diff", `got ${brief(got)}, want ${brief(want)}`);
 }
 
 const names = SUITES.flatMap((s) =>

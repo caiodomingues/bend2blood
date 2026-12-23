@@ -53,9 +53,9 @@ export type Program<P extends Phase> = {
   words: ReadonlySet<Local>;
   effects: Effect[];
   entry:
-    | { $: "io"; main: DefId; emit: DefId; emitTag: number; haltTag: number; exitTag: number }
-    | { $: "value"; main: DefId; show: "U32" | "Nat" };
-  text: { nil: number; con: number };
+    | { $: "io"; main: DefId; emit: DefId }
+    /** show writes the value to standard output. */
+    | { $: "value"; main: DefId; show: DefId };
 };
 
 export function rhs_atoms(e: Rhs): Atom[] {

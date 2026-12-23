@@ -1,115 +1,196 @@
-base/cmp_native_model	unsupported	printing a main of type List<&1, Cmp>
-base/f32_from_nat_wide	unsupported	F32.from_nat has no body and no runtime version
-base/f32_hypot_range	unsupported	F32.mul has no body and no runtime version
-base/f32_lerp_boundaries	unsupported	F32.neg has no body and no runtime version
-base/f32_round_zero	unsupported	F32.neg has no body and no runtime version
-base/f32_show	unsupported	F32.show has no body and no runtime version
-base/f32_to_nat_wide	unsupported	F32.neg has no body and no runtime version
-base/float_roundtrip	unsupported	F32.sub has no body and no runtime version
-base/nat_native_compare	unsupported	printing a main of type List<&1, Bool>
-base/nat_native_model	unsupported	printing a main of type List<&1, Nat>
-base/num_kit	unsupported	F32.to_u32 has no body and no runtime version
 base/read_bounds	unsupported	effect File.open
-base/u32_native_compare	unsupported	printing a main of type List<&1, Bool>
-base/u32_native_model	unsupported	printing a main of type List<&1, U32>
-base/u32_pow	unsupported	printing a main of type List<&1, U32>
-compile/array_equality_print	unsupported	printing a main of type Array<{0n == 0n : Nat}>
-compile/array_generic_cell	unsupported	printing a main of type Sigma<&1, &1, Bool, _ => U32>
-compile/closure_slab_drop	unsupported	effect IO.args
-compile/f32_literal_word	unsupported	F32.add has no body and no runtime version
-compile/f32_table_math_op	unsupported	F32.add has no body and no runtime version
-compile/family_two_indices	unsupported	effect IO.args
-compile/flat_record_suite	unsupported	U32.to_f32 has no body and no runtime version
-compile/float_accumulation	unsupported	F32.mul has no body and no runtime version
-compile/float_builtin_agreement	unsupported	F32.sub has no body and no runtime version
-compile/float_compare	unsupported	F32.mul has no body and no runtime version
-compile/float_roundtrip	unsupported	U32.to_f32 has no body and no runtime version
-compile/float_tanh	unsupported	F32.sinh has no body and no runtime version
-compile/float_trig	unsupported	F32.sin has no body and no runtime version
-compile/float_unary_math	unsupported	F32.exp has no body and no runtime version
-compile/float_unboxed_ctor	unsupported	U32.to_f32 has no body and no runtime version
-compile/generic_flat_instance	unsupported	U32.to_f32 has no body and no runtime version
-compile/join_verdict_000	unsupported	F32.mul has no body and no runtime version
-compile/join_verdict_001	unsupported	F32.to_u32 has no body and no runtime version
-compile/js_closure_captures	unsupported	effect IO.now
-compile/js_closure_def_name	unsupported	effect IO.now
-compile/js_closure_views	unsupported	F32.show has no body and no runtime version
-compile/js_def_names	unsupported	effect IO.now
+compile/closure_slab_drop	unsupported	effect dispose
 compile/match_absurd_tail	unsupported	effect keep
 compile/nofk_closure	unsupported	effect flags
-compile/proto_type_name	unsupported	printing a main of type toString
-compile/show_family_field	unsupported	printing a main of type Box<True{}>
-eval/deep_thunk_chain_pure	unsupported	printing a main of type Bool
-eval/efq_arm_value	unsupported	printing a main of type Sigma<&1, &1, @e:Empty -> Bool, _ => @e:Empty -> Bool>
-eval/eta_expand_print	unsupported	printing a main of type Nat
-eval/float_builtin_print	unsupported	printing a main of type F32
-eval/forall_type_print	unsupported	printing a main of type Type
-eval/hoas_binder_refresh	unsupported	printing a main of type U32
-eval/io_effect_tree	unsupported	printing a main of type Eff
-eval/nat_literal_roundtrip	unsupported	printing a main of type Sigma<&1, &1, Nat, _ => Pair(Nat, Pair(List<&2, Nat>, @k:Nat
-eval/neq_unfold	unsupported	printing a main of type Type
-eval/open_closure_pipe	unsupported	printing a main of type U32
-eval/partial_app_snf	unsupported	printing a main of type Trm
-eval/printer_fixpoint	unsupported	printing a main of type Eff
-eval/printer_fresh_binder_pick	unsupported	printing a main of type Nat
-eval/stuck_rewrite_print	unsupported	printing a main of type {b^1 == a^0 : U32}
-eval/stuck_split_mint	unsupported	printing a main of type Bool
-eval/toplevel_ref_print	unsupported	printing a main of type Nat
-eval/underscore_print	unsupported	printing a main of type Nat
-eval/wildcard_chain_print	unsupported	printing a main of type Nat
+eval/efq_arm_value	unsupported	printing a value of type @e:Empty -> Bool
+eval/eta_expand_print	unsupported	printing a value of type @n:Nat -> Nat
+eval/float_builtin_print	unsupported	printing a value of type @y:F32 -> @z:F32 -> F32
+eval/forall_type_print	unsupported	printing a value of type Type
+eval/hoas_binder_refresh	unsupported	printing a value of type @x:U32 -> @y:U32 -> U32
+eval/io_effect_tree	unsupported	printing a value of type @k:Nat -> Eff
+eval/nat_literal_roundtrip	unsupported	printing a value of type (_ => @k:Nat -> Nat)(fst^1099511627781)
+eval/neq_unfold	unsupported	printing a value of type Type
+eval/open_closure_pipe	unsupported	printing a value of type @f:(@_:U32 -> U32) -> @g:(@_:U32 -> U32) -> @_:U32 -> U32
+eval/partial_app_snf	unsupported	printing a value of type @_:Trm -> Trm
+eval/printer_fixpoint	unsupported	printing a value of type @k:Nat -> Eff
+eval/printer_fresh_binder_pick	unsupported	printing a value of type @n:Nat -> Nat
+eval/stuck_rewrite_print	unsupported	printing a value of type @a:U32 -> @b:U32 -> @e:{a == b : U32} -> {b == a : U32}
+eval/stuck_split_mint	unsupported	printing a value of type @n:Nat -> Bool
+eval/toplevel_ref_print	unsupported	printing a value of type @n:Nat -> Nat
+eval/underscore_print	unsupported	printing a value of type @x:U32 -> Nat
+eval/wildcard_chain_print	unsupported	printing a value of type @x:U32 -> @y:U32 -> Nat
+io/array_depth_bound_wide	diff	got bend: out of memory ~ exit 1, want bend: an array past the deepest block class 31 (depth + log2 words per cell) ~ exit 1
+io/audio_frame_clock	unsupported	effect AudioTest.clock
+io/audio_linux_progress	unsupported	effect AudioTest.count
+io/audio_monotonic_clock	unsupported	effect wall_clock_backwards
+io/audio_only_close	unsupported	effect Audio.close
+io/audio_only_open	unsupported	effect Audio.open
+io/audio_only_write	unsupported	effect Audio.write
+io/audio_whole_frames	unsupported	effect Audio.open
+io/build_stop	unsupported	effect Build.stop
+io/bundle_inline	unsupported	effect Bundle.inline
+io/bundle_own_exports	unsupported	effect Bundle.own_exports
+io/bundle_page_input	unsupported	effect Bundle.page_input
+io/chan_nested_abandoned	unsupported	effect Host.drain
+io/chan_try_gone_bound	unsupported	effect Peek.waiters
+io/chan_try_late	unsupported	effect hold
+io/chan_try_release	unsupported	effect Host.run
+io/chan_try_wake_timers	unsupported	effect Clock.stop
+io/channel_due_once	unsupported	effect Host.receive
+io/cid_capture	unsupported	effect cid_capture_lib:peek
+io/cli_source_location	unsupported	effect Cli.source_location
+io/codec_seal_shared	unsupported	effect File.open
+io/constructor_interchange	unsupported	effect Host.constructor_interchange
+io/effect_cid_in_comment	unsupported	effect answer
+io/effect_comment_backslash	unsupported	effect answer
+io/effect_helper_collision	unsupported	effect A.run_helper
+io/effect_helper_collision_reverse	unsupported	effect A.run
+io/effect_identifier_boundary	unsupported	effect answer
+io/effect_namespace_collision	unsupported	effect effect_namespace_lib:value
+io/effect_proto	unsupported	effect __proto__
+io/effect_runtime_shadow	unsupported	effect Cmp.new
+io/effect_table_size	unsupported	effect File.open
+io/effect_undefined_word	unsupported	effect word.len
+io/effect_unregistered	unsupported	effect unregistered
+io/exit_status	unsupported	effect Host.exit_status
+io/f32_host_export	unsupported	effect F32.host_export
+io/fail_keeps_handle	unsupported	effect File.open
+io/fifo_eof	unsupported	effect fifo.drain
+io/file_binary	unsupported	effect File.open
+io/file_open_bytes	unsupported	effect File.open_bytes
+io/file_open_fifo_peer	unsupported	effect peer_arm
+io/file_open_interrupted	unsupported	effect Interrupted.arm
+io/file_open_mode	unsupported	effect Process.run
+io/file_open_read_write	unsupported	effect Process.run
+io/file_read_after_error	unsupported	effect File.open
+io/file_read_cap	unsupported	effect File.open
+io/file_read_line	unsupported	effect File.open
+io/file_read_line_interrupted	unsupported	effect File.open
+io/file_read_line_rest	unsupported	effect File.open
+io/file_read_line_stdout_order	unsupported	effect File.open
+io/file_read_line_write	unsupported	effect File.open
+io/file_read_no_ffi	unsupported	effect File.open
+io/file_read_prompt	unsupported	effect Host.prompt_input
+io/file_read_short	unsupported	effect short.file
+io/file_read_stdout_order	unsupported	effect File.open
+io/file_roundtrip	unsupported	effect File.open
+io/file_size_no_ffi	unsupported	effect File.open
+io/file_write_at	unsupported	effect File.open
+io/file_write_at_append_fd	unsupported	effect File.open
+io/file_write_at_control	unsupported	effect Process.run
+io/file_write_interrupted	unsupported	effect File.open
+io/file_write_zero	unsupported	effect Stall.open
+io/foreign_arrow_arity	unsupported	effect twice
+io/foreign_fused_fid	unsupported	effect answer
+io/foreign_only_fid	unsupported	effect answer
+io/foreign_runtime_apply	unsupported	effect native.apply
+io/foreign_runtime_apply_tail	unsupported	effect native.apply
+io/foreign_shared	unsupported	effect shared.make
+io/foreign_types	unsupported	effect tree.make
+io/get_env_eq	unsupported	effect put_eq
+io/heap_large_reuse	unsupported	effect Heap.check
+io/help_flood	unsupported	effect Flood.tick
+io/html_script_types	unsupported	effect HTML.script_types
+io/http_fetch_eof	unsupported	effect TCP.listen
+io/http_fetch_limit	unsupported	effect TCP.listen
+io/js_closure_host	unsupported	effect Clo.host_tail
+io/marshal_array_depth	unsupported	effect exchange
+io/marshal_bool_strict	unsupported	effect flop
+io/marshal_char_scalar	unsupported	effect echo
+io/marshal_char_strict	unsupported	effect star
+io/marshal_char_type	unsupported	effect getc
+io/marshal_closure	unsupported	effect fold2
+io/marshal_deep_value	unsupported	effect list_new
+io/marshal_erased_binders	unsupported	effect scale
+io/marshal_erased_fields	unsupported	effect box_val
+io/marshal_imported_nullary	unsupported	effect marshal_imported_nullary_type:tag.off
+io/marshal_nat_number	unsupported	effect zero
+io/marshal_nat_pair	unsupported	effect top
+io/marshal_native_forms	unsupported	effect five
+io/marshal_proof_null	unsupported	effect keep
+io/marshal_string_scalar	unsupported	effect low
+io/marshal_type_null	unsupported	effect gauge
+io/marshal_u32_integer	unsupported	effect zero
+io/mic_linux_restart	unsupported	effect MicTest.cases
+io/mic_rate	unsupported	effect Mic.open
+io/mic_silent	unsupported	effect MicTest.lane
+io/module_export_keys	unsupported	effect Module.export_keys
+io/nat_host_bounds	unsupported	effect get
+io/nat_host_export	unsupported	effect Nat.host_export
+io/nat_host_neg	unsupported	effect get
+io/nul_bytes	unsupported	effect File.open
+io/output_input_links	unsupported	effect Output.input_links
+io/path_utf8	unsupported	effect File.open
+io/port_bound	unsupported	effect UDP.bind
+io/process_run	unsupported	effect Process.run
+io/process_run_no_shell	unsupported	effect File.open
+io/process_run_node_module	unsupported	effect Host.process_run_node_module
+io/process_run_non_scalar	unsupported	effect Process.run
+io/process_run_parallel	unsupported	effect Process.run
+io/random_u32_js_fail	unsupported	effect crypto_broken
+io/read_bytes	unsupported	effect File.open
+io/read_leading_bom	unsupported	effect File.open
+io/readback_sugars	unsupported	printing a value of type @x:Nat -> Nat
+io/reenter_channel	unsupported	effect Host.channel
+io/reenter_channel_done	unsupported	effect Host.inner
+io/reenter_closure	unsupported	effect wrap
+io/reenter_scheduler	unsupported	effect Host.nested
+io/runtime_gpu_huge	unsupported	effect Host.runtime_gpu_huge
+io/runtime_gpu_invalid	unsupported	effect Host.runtime_gpu_invalid
+io/select_eintr	unsupported	effect Idle.park
+io/server_bind_host	unsupported	effect TCP.listen
+io/shared_module_state	unsupported	effect Tick.bump
+io/stack_fault_trap	diff	got BEFORE ~ exit 132, want BEFORE ~ bend: memory fault (machine stack overflow?)
+io/stdout_file_order	unsupported	effect File.open
+io/stream_epipe	unsupported	effect Epipe.write
+io/stream_write_zero	unsupported	effect Stream.write_zero
+io/tcp_accept_interrupted	unsupported	effect TCP.listen
+io/tcp_backlog_timer	unsupported	effect TCP.listen
+io/tcp_bytes	unsupported	effect TCP.listen
+io/tcp_connect_black_hole	unsupported	effect TCP.connect
+io/tcp_connect_interrupted	unsupported	effect TCP.listen
+io/tcp_connect_no_ffi	unsupported	effect ffi_absent
+io/tcp_listen_backlog	unsupported	effect TCP.listen
+io/tcp_listen_close	unsupported	effect TCP.listen
+io/tcp_loopback	unsupported	effect TCP.listen
+io/tcp_recv_cap	unsupported	effect TCP.listen
+io/tcp_recv_interrupted	unsupported	effect Interrupted.pair
+io/tcp_recv_max_huge	unsupported	effect TCP.listen
+io/tcp_recv_max_zero	unsupported	effect TCP.listen
+io/tcp_send_interrupted	unsupported	effect Interrupted.pair
+io/tcp_send_slow_peer	unsupported	effect TCP.listen
+io/tcp_short_recv	unsupported	effect TCP.listen
+io/tcp_spawn	unsupported	effect TCP.listen
+io/tcp_text_residue	unsupported	effect TCP.listen
+io/tcp_try	unsupported	effect TCP.listen
+io/tcp_try_bytes	unsupported	effect TCP.listen
+io/tcp_try_recv	unsupported	effect TCP.listen
+io/timer_no_ffi	unsupported	effect Timer.hide
+io/u32_host_export	unsupported	effect U32.host_export
+io/u32_to_f32_host_zero	unsupported	effect uint_zero
+io/udp_backlog_timer	unsupported	effect UDP.bind
+io/udp_bad_address	unsupported	effect UDP.bind
+io/udp_bytes	unsupported	effect UDP.bind
+io/udp_loopback	unsupported	effect UDP.bind
+io/udp_receive_capacity	unsupported	effect UDP.bind
+io/udp_recv_interrupted	unsupported	effect UDP.bind
+io/udp_recv_max_zero	unsupported	effect UDP.bind
+io/udp_recv_park	unsupported	effect UDP.bind
+io/udp_send_interrupted	unsupported	effect UDP.bind
+io/udp_send_no_ffi	unsupported	effect UDP.bind
+io/udp_send_recv	unsupported	effect UDP.bind
+io/udp_truncate	unsupported	effect UDP.bind
+io/udp_try	unsupported	effect UDP.bind
+io/udp_try_recv_from	unsupported	effect UDP.bind
+io/within_overdue	unsupported	effect chan_try_late:hold
+io/write_empty	unsupported	effect Stdout.hold
+io/write_nul_bytes	unsupported	effect File.open
+io/zone	unsupported	effect put_tz
 reg/closure_value_owns	unsupported	effect heap.check
-reg/const_shared_layout	unsupported	printing a main of type Choice<Choice<Choice<Choice<Choice<Choice<Choice<Choice<Choi
 reg/far_import	unsupported	effect ../io/far_types:far.make
-reg/interp_arm_share	unsupported	printing a main of type Type
-reg/intr_chain_deep	unsupported	F32.show has no body and no runtime version
-reg/rwt_type_share	unsupported	printing a main of type Sigma<&1, &1, U32, _ => Pair(U32, Pair(U32, Pair(U32, Pair(U
-reg/share_tuple_global	unsupported	U32.to_f32 has no body and no runtime version
-reg/show_array_layout	unsupported	printing a main of type Sigma<&1, &1, Array<Sigma<&2, &2, Sigma<&2, &2, U32, _ => D>
-reg/show_array_layout_reverse	unsupported	printing a main of type Sigma<&1, &1, Sigma<&2, &2, Sigma<&2, &2, U32, _ => D>, _ =>
-reg/show_array_layout_sum	unsupported	printing a main of type Sigma<&1, &1, Two<U32, Two<U32, D>>, _ => Pair(Array<Two<U32
-reg/show_shared_layout	unsupported	printing a main of type Answer
-reg/wide_record_drop	unsupported	effect IO.args
-reg/wide_record_stale	unsupported	effect IO.args
-reg/wnf_deep_chain	unsupported	printing a main of type Bool
-run/array_atomic_fadd	unsupported	F32.show has no body and no runtime version
-run/array_fill_fold	unsupported	F32.add has no body and no runtime version
-run/array_get_unchecked	unsupported	F32.add has no body and no runtime version
-run/array_nested_fork	unsupported	effect IO.args
-run/array_poly_elem	unsupported	U32.to_f32 has no body and no runtime version
-run/axiom_whitelist_no_warning	unsupported	F32.add has no body and no runtime version
-run/bubble_sort_array	unsupported	U32.to_f32 has no body and no runtime version
-run/evening_program	unsupported	F32.add has no body and no runtime version
-run/f32_fixed_text	unsupported	F32.neg has no body and no runtime version
-run/f32_hypot_gpu	unsupported	F32.neg has no body and no runtime version
-run/f32_neg_const_js	unsupported	F32.neg has no body and no runtime version
-run/f32_pow_unit_base	unsupported	F32.div has no body and no runtime version
-run/f32_read_long_invalid	unsupported	F32.read has no body and no runtime version
-run/f32_read_round_once	unsupported	F32.read has no body and no runtime version
-run/f32_read_whitespace	unsupported	F32.read has no body and no runtime version
-run/flat_copy_share	unsupported	U32.to_f32 has no body and no runtime version
-run/float_arithmetic	unsupported	F32.add has no body and no runtime version
-run/float_ops	unsupported	F32.mod has no body and no runtime version
-run/float_printing	unsupported	F32.show has no body and no runtime version
-run/float_specials	unsupported	F32.div has no body and no runtime version
-run/float_text	unsupported	F32.read has no body and no runtime version
-run/float_text_roundtrip	unsupported	F32.mul has no body and no runtime version
-run/gpu_trig	unsupported	F32.add has no body and no runtime version
-run/harness_cache_compile_double	unsupported	printing a main of type Nat
-run/harness_cache_purity_grow	unsupported	printing a main of type Nat
-run/harness_cache_purity_shrink	unsupported	printing a main of type Nat
-run/harness_cache_stats_flip	unsupported	printing a main of type Cmp
-run/ids_unique	unsupported	effect IO.args
-run/js_group_args	unsupported	effect IO.now
-run/js_loop_capture	unsupported	effect IO.now
-run/js_tail_closure	unsupported	effect IO.now
-run/list_rebox_sum	unsupported	effect IO.args
-run/nat_div_native	unsupported	effect IO.args
-run/nat_mul_wide	unsupported	effect IO.args
-run/nat_overflow_wide	unsupported	effect IO.args
-run/string_contains_lent	unsupported	effect IO.args
-run/string_walk_char_widths	unsupported	printing a main of type Sigma<&1, &1, U32, _ => U32>
-run/u32_mod_operator	unsupported	F32.mod has no body and no runtime version
-run/unsafe_forward	unsupported	printing a main of type String
-run/unsafe_mark	unsupported	printing a main of type String
-run/unsafe_mutual	unsupported	printing a main of type String
-run/unsafe_tail_cycle	unsupported	effect IO.now
+reg/interp_arm_share	unsupported	printing a value of type Type
+run/harness_cache_compile_double	unsupported	printing a value of type @n:Nat -> Nat
+run/harness_cache_purity_grow	unsupported	printing a value of type @n:Nat -> Nat
+run/harness_cache_purity_shrink	unsupported	printing a value of type @n:Nat -> Nat
+run/harness_cache_stats_flip	unsupported	printing a value of type @c:Cmp -> Cmp
+run/list_rebox_sum	unsupported	effect heap.check

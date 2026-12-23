@@ -20,22 +20,6 @@ pub fn is_ctor(m: Mem, w: u64, t: u64) -> bool { is_node(w) && tag(m, w) == t }
 pub fn nat_add(a: u64, b: u64) -> u64 needs { Sys } { nat(a + b) }
 pub fn word_con(low: u64, rest: u64) -> u64 { low | (rest << 1u64) }
 
-/// A Bend String: SCon cells ending in SNil.
-pub fn text(m: Mem, mut l: Lane, s: str, nil: u64, con: u64) -> u64 needs { Sys } {
-    let chars: Vec<u64> = []
-    for c in s.chars() { chars.push(c.to_u64()) }
-    let out: u64 = nil
-    let i: u64 = chars.len()
-    while i > 0 {
-        i -= 1
-        let cell: u64 = alloc(m, mut l, con, 2)
-        put(m, cell, 0, chars[i])
-        put(m, cell, 1, out)
-        out = cell
-    }
-    out
-}
-
 // bend U32.add a6649135
 @inline pub fn op_u32_add(a: u64, b: u64) -> u64 { (a + b) & MASK }
 // bend U32.sub f71d0b4f
@@ -105,8 +89,6 @@ pub fn op_nat_mul(a: u64, b: u64) -> u64 needs { Sys } {
 }
 // bend Nat.divmod f5a7f02e
 pub fn op_nat_divmod(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
-    let pair: u64 = alloc(m, mut l, 0, 2)
-    put(m, pair, 0, if b == 0 { 0 } else { a / b })
-    put(m, pair, 1, if b == 0 { a } else { a % b })
-    pair
+    let q: u64 = if b == 0 { 0 } else { a / b }
+    pair(m, mut l, q, if b == 0 { a } else { a % b })
 }

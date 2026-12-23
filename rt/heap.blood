@@ -1,7 +1,7 @@
 namespace rt
 
 // A word is an immediate (below NODE) or NODE | index of a node header.
-// Header: tag << 32 | fields << 24 | extra references. The count sits in the
+// Header: tag << 40 | fields << 24 | extra references. The count sits in the
 // low bits so that keep and sink are one atomic add or subtract.
 // An array is a node with 0 fields: its tag is a depth d, and 2^d cells follow.
 pub const NODE: u64 = 4611686018427387904
@@ -10,8 +10,10 @@ const MAX_REFS: u64 = 16777215
 const DEAD: u64 = 18446744069414584320
 const LOW: u64 = 4294967295
 const CHUNK: u64 = 4096
+// Free lists: one per field count below FIELDS, then one per power of two for
+// arrays and wider nodes.
 const FIELDS: u64 = 256
-// Free lists: one per field count, then one per array depth.
+const MAX_FIELDS: u64 = 65535
 const CLASSES: u64 = 288
 const BATCH: u64 = 1024
 
@@ -111,24 +113,28 @@ priv fn head(w: [std.sync.Atomic<u64>], i: u64) -> u64 {
     assert h < DEAD
     h
 }
-priv fn arity(h: u64) -> u64 { (h >> 24) & 255 }
+priv fn arity(h: u64) -> u64 { (h >> 24) & MAX_FIELDS }
 
-/// A new node with 1 to 255 fields. Every field must be `put` before the node
+/// A new node with at least one field. Every field must be `put` before the node
 /// is used; a constructor without fields is an immediate, never a node.
 pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } {
-    assert fields > 0 && fields < FIELDS
-    take(m, mut l, (tag << 32) | (fields << 24))
+    assert fields > 0 && fields <= MAX_FIELDS
+    take(m, mut l, (tag << 40) | (fields << 24))
 }
 
 priv fn class_of(h: u64) -> u64 {
     let fields: u64 = arity(h)
-    if fields == 0 { FIELDS + (h >> 32) } else { fields }
+    if fields == 0 { return FIELDS + (h >> 40) }
+    if fields < FIELDS { fields } else { FIELDS + 64 - (fields - 1).leading_zeros() }
 }
+
+/// The words that a free list's blocks have after their header.
+priv fn room(class: u64) -> u64 { if class < FIELDS { class } else { 1u64 << (class - FIELDS) } }
 
 /// The words a node owns after its header.
 priv fn width(h: u64) -> u64 {
     let fields: u64 = arity(h)
-    if fields == 0 { 1u64 << (h >> 32) } else { fields }
+    if fields == 0 { 1u64 << (h >> 40) } else { fields }
 }
 
 priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } {
@@ -138,7 +144,7 @@ priv fn take(m: Mem, mut l: Lane, header: u64) -> u64 needs { Sys } {
     if i != 0 {
         l.free[c] = read(m.w.view_of(), i + 1)
     } else {
-        i = bump(m, mut l, width(header) + 1)
+        i = bump(m, mut l, room(c) + 1)
     }
     l.live += 1
     write(m.w.view_of(), i, header)
@@ -173,7 +179,7 @@ priv fn bump(m: Mem, mut l: Lane, size: u64) -> u64 needs { Sys } {
 pub fn put(m: Mem, node: u64, field: u64, v: u64) { write(m.w.view_of(), node - NODE + 1 + field, v) }
 
 /// The tag of a node, or an immediate itself.
-pub fn tag(m: Mem, w: u64) -> u64 { if w < NODE { w } else { head(m.w.view_of(), w - NODE) >> 32 } }
+pub fn tag(m: Mem, w: u64) -> u64 { if w < NODE { w } else { head(m.w.view_of(), w - NODE) >> 40 } }
 
 /// Reads a field without owning it. A match reads its fields, then calls
 /// `consume`, which makes those words owned.
@@ -231,6 +237,6 @@ priv fn release(m: Mem, mut l: Lane, i: u64, h: u64) {
     let c: u64 = class_of(h)
     write(ws, i + 1, l.free[c])
     l.free[c] = i
-    l.count[c] += width(h)
+    l.count[c] += room(c)
     if l.count[c] >= BATCH { spill(m, mut l, c) }
 }

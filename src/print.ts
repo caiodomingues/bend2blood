@@ -11,6 +11,9 @@ export type PrintOptions = {
 const HEAP_WORDS = 2 ** 30;
 /** Without reuse a long program would fill the memory of the machine. */
 const DEBUG_WORDS = 2 ** 27;
+/** Bytes reserved for recursion. An endless one touches all of it before it stops. */
+const STACK = 2 ** 32;
+const DEBUG_STACK = 2 ** 30;
 /** Blood's compiler fails on a match with many hundreds of arms. */
 const DISPATCH = 128;
 
@@ -29,7 +32,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     switch (e.$) {
       case "atom": return [[], atom(e.a)];
       case "op": return [[], rt.uses_heap(e.op) ? `rt.${e.op}(m, mut l${args(e.xs)})` : `rt.${e.op}(${e.xs.map(atom).join(", ")})`];
-      case "text": return [[], `rt.text(m, mut l, ${quote(e.s)}, ${p.text.nil}, ${p.text.con})`];
+      case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
       case "node": return node(e.tag, e.xs);
       case "array": return [[
         `let ${name}: u64 = rt.array(m, mut l, ${Math.log2(e.xs.length)})`,
@@ -175,32 +178,59 @@ _ => rt.absurd()
     const e = p.entry;
     const main = `${fns.get(e.main)}(m, mut l)`;
     if (e.$ === "value") {
-      return `let r: u64 = ${main}\nstd.sys.Stdio.write_out("\${r}${e.show === "Nat" ? "n" : ""}\\n")?\n0`;
+      return `let r: u64 = ${main}\nlet _ = ${fns.get(e.show)}(m, mut l, r)\nreturn 0`;
     }
     const effects = p.effects.map((x) => {
-      const cs = [...Array(x.args).keys()];
+      const fn = rt.effect_fn(x.name);
+      const cs = [...Array(x.args).keys()].map((c) => `, c${c}`).join("");
+      const args = rt.uses_loop(fn) ? `m, mut l, mut io${cs}, k` : `m, mut l${cs}`;
       return [
         `${x.tag} => {`,
-        ...cs.map((c) => `let c${c}: u64 = rt.field(m, op, ${c})`),
+        ...[...Array(x.args).keys()].map((c) => `let c${c}: u64 = rt.field(m, op, ${c})`),
         `let k: u64 = rt.field(m, op, ${x.args})`,
         "rt.consume(m, mut l, op)",
-        `let r: u64 = rt.${rt.effect_fn(x.name)}(m, mut l${cs.map((c) => `, c${c}`).join("")})?`,
+        `let r: u64 = rt.${fn}(${args})${rt.fails(fn) ? "?" : ""}`,
+        "if r == rt.PARKED { break }",
+        "turn -= 1",
+        "if turn == 0 {",
+        "rt.queue(mut io, k, r)",
+        "break",
+        "}",
         "op = apply(m, mut l, k, r)", "}",
       ].join("\n");
     });
-    return `let io: u64 = ${main}
-io = apply(m, mut l, io, 0)
-let op: u64 = apply(m, mut l, io, ${code.get(e.emit)})
+    return `let io = rt.Loop.new()
+let start: u64 = ${main}
+rt.spawn(mut io, start)
+while rt.next(m, mut l, mut io) is .Some(step) {
+let (f, x) = step
+if x == rt.START {
+f = apply(m, mut l, f, 0)
+x = ${code.get(e.emit)}
+}
+let op: u64 = apply(m, mut l, f, x)
+let turn: u64 = rt.TURN
 loop {
 match rt.tag(m, op) {
-${e.emitTag} => { rt.sink(m, mut l, op)
-return 0 }
-${e.exitTag} => { return rt.exit(m, mut l, op) }
-${e.haltTag} => { return rt.halt(m, mut l, op) }
+rt.EMIT => {
+rt.sink(m, mut l, op)
+rt.emitted(mut io)
+break
+}
+rt.EXIT => {
+rt.drain(m, mut l, mut io)
+return rt.exit(m, mut l, op)
+}
+rt.HALT => {
+rt.drain(m, mut l, mut io)
+return rt.halt(m, mut l, op)?
+}
 ${effects.join("\n")}
 _ => { return rt.absurd().to_u8() }
 }
-}`;
+}
+}
+0`;
   }
 
   const name = opts.package;
@@ -211,7 +241,7 @@ ${p.defs.map(fn).join("\n\n")}
 
 ${dispatch()}
 
-fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { rt.Sys, std.sys.Stdio } fails { std.sys.IoError } {
+fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { rt.Sys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
 ${run()}
 }
 
@@ -219,7 +249,7 @@ ${run()}
 priv fn bend_main(_arg: u64) -> u64 {
 let m = rt.Mem.new(${opts.debug ? DEBUG_WORDS : HEAP_WORDS}, ${opts.debug})
 let l = rt.open()
-provide { rt.Sys, std.sys.SystemStdio } {
+provide { rt.Sys, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live } {
 let status: u8 = run(m, mut l) catch { _ => 1 }
 ${opts.debug ? `rt.close(m, mut l)
 if m.live() != 0 {
@@ -234,12 +264,12 @@ rt.quit(70)
 extern service Entry { @c_symbol("bend_main") fn main() -> std.ffi.CFn<u64>; }
 
 pub fn main() -> u8 {
-provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main()) }
+provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DEBUG_STACK : STACK}) }
 0
 }
 `;
   const files = new Map([
-    ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n    entry: "${name}.main"\n    ffi: Ffi { symbols: ["write", "_exit", "bend_*", "pthread_*"] }\n}\n`],
+    ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n    entry: "${name}.main"\n    ffi: Ffi { symbols: ${JSON.stringify([...rt.symbols, "bend_main"])} }\n}\n`],
     ["main.blood", text],
   ]);
   for (const [f, s] of rt.files) files.set(`rt/${f}`, s);

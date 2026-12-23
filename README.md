@@ -6,11 +6,11 @@ A compiler from [Bend 2](https://github.com/bendlang/bend) to [Blood](https://gi
 
 ## Status
 
-Of 481 programs in Bend's own test suites, 334 compile and print the expected output with no leaked memory. 115 use something not supported yet, and 32 only test Bend's checker.
+Of 738 programs in Bend's own test suites, 487 compile and print the expected output with no leaked memory. 197 do not work yet, and 54 only test Bend's checker.
 
-Works: data types, closures, polymorphism and dependent types, `U32`, `Nat`, strings, arrays, deep recursion, `IO.print` and `IO.write`.
+Works: the whole pure language (data types, closures, polymorphism, dependent types, `U32`, `F32`, `Nat`, strings, arrays, deep recursion), printing the value of a pure `main`, and these effects: console output, arguments, environment, clock, random numbers, `IO.sleep`, `IO.spawn`, `IO.fork` and channels.
 
-Not yet: `F32`, most other effects, printing a `main` that is not `IO`, `U32` or `Nat`, and running in parallel. [`test/known.tsv`](test/known.tsv) has the full list.
+Not yet: running in parallel, files, TCP, UDP and `Process.run`. Programs that define their own effects in C or JavaScript cannot work. [`test/known.tsv`](test/known.tsv) has the full list.
 
 Not planned: GPU execution. A Bend `!` call runs on the CPU.
 

@@ -198,3 +198,21 @@ test "a closed lane gives back the rest of its chunk" {
         assert m.live() == 1000
     }
 }
+
+test "a node can have hundreds of fields" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, false)
+        let l = open()
+        let first: u64 = 0
+        for round in 0..4u64 {
+            let n: u64 = alloc(m, mut l, 3, 300)
+            if round == 0 { first = n } else { assert n == first }
+            for i in 0..300 { put(m, n, i, i) }
+            assert tag(m, n) == 3
+            assert field(m, n, 299) == 299
+            consume(m, mut l, n)
+        }
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}

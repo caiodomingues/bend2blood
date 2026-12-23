@@ -1,0 +1,50 @@
+namespace rt
+
+// Tags of the Base constructors that the runtime builds or reads. The compiler
+// checks each one against Base.
+// bend ctor SNil
+pub const SNIL: u64 = 0
+// bend ctor SCon
+pub const SCON: u64 = 1
+// bend ctor Nil
+pub const NIL: u64 = 0
+// bend ctor Con
+pub const CON: u64 = 1
+// bend ctor None
+pub const NONE: u64 = 0
+// bend ctor Some
+pub const SOME: u64 = 1
+// bend ctor Fail
+pub const FAIL: u64 = 0
+// bend ctor Done
+pub const DONE: u64 = 1
+// bend ctor Ready
+pub const READY: u64 = 0
+// bend ctor Wait
+pub const WAIT: u64 = 1
+// bend ctor Unit
+pub const UNIT: u64 = 0
+// bend ctor Tuple
+pub const TUPLE: u64 = 0
+// bend ctor Emit
+pub const EMIT: u64 = 0
+// bend ctor Halt
+pub const HALT: u64 = 1
+// bend ctor Exit
+pub const EXIT: u64 = 2
+
+/// A constructor with one field.
+pub fn box(m: Mem, mut l: Lane, ctor: u64, v: u64) -> u64 needs { Sys } {
+    let n: u64 = alloc(m, mut l, ctor, 1)
+    put(m, n, 0, v)
+    n
+}
+
+pub fn cons(m: Mem, mut l: Lane, ctor: u64, first: u64, rest: u64) -> u64 needs { Sys } {
+    let n: u64 = alloc(m, mut l, ctor, 2)
+    put(m, n, 0, first)
+    put(m, n, 1, rest)
+    n
+}
+
+pub fn pair(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } { cons(m, mut l, TUPLE, a, b) }

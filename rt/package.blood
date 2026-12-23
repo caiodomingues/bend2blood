@@ -1,5 +1,5 @@
 Package {
     name: "rt"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["write", "_exit", "bend_*", "pthread_*"] }
+    ffi: Ffi { symbols: ["write", "_exit", "exp", "log", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "floor", "ceil", "trunc", "pow", "atan2", "fmod", "pthread_attr_init", "pthread_attr_setstacksize", "pthread_create", "pthread_join", "bend_main"] }
 }

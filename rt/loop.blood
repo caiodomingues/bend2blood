@@ -1,0 +1,271 @@
+namespace rt
+
+/// What an effect answers when its continuation has to wait.
+pub const PARKED: u64 = 18446744073709551615
+/// Queued as x for a computation that has not started: f is then the IO itself.
+pub const START: u64 = 18446744073709551613
+/// Steps one computation takes before the others get a turn.
+pub const TURN: u64 = 64
+const NO_WAITER: u64 = 18446744073709551615
+/// In place of the item a sender waits with. No Bend value is this word.
+const RECEIVER: u64 = 18446744073709551614
+
+@derive(Copy)
+struct Run { f: u64, x: u64 }
+
+/// A computation that sleeps, or a channel waiter that gives up at a time.
+@derive(Copy)
+struct Timer { at: u64, k: u64, waiter: u64 }
+
+/// A computation parked on a channel. It leaves by a wake or by its timer,
+/// whichever comes first; `gone` tells the other.
+@derive(Copy)
+struct Waiter { k: u64, item: u64, timed: bool, gone: bool }
+
+struct Chan {
+    room: u64
+    shut: bool
+    ring: std.VecDeque<u64>
+    waiters: std.VecDeque<u64>
+}
+
+/// The state of all IO computations. They take turns on one thread.
+pub struct Loop {
+    priv ready: std.VecDeque<Run>
+    /// Sorted by time; equal times keep their order.
+    priv timers: Vec<Timer>
+    /// Timers that still have a computation to resume.
+    priv pending: u64
+    priv waiters: Vec<Waiter>
+    /// Places in waiters that neither a channel nor a timer names any more.
+    priv spare: Vec<u64>
+    priv chans: Vec<Chan>
+    /// Computations that have not emitted yet.
+    priv live: u64
+}
+
+pub fn Loop.new() -> Loop {
+    Loop { ready: std.VecDeque.new(), timers: [], pending: 0, waiters: [], spare: [], chans: [], live: 0 }
+}
+
+/// Queues f applied to x.
+pub fn queue(mut io: Loop, f: u64, x: u64) { io.ready.push_back(Run { f, x }) }
+
+pub fn spawn(mut io: Loop, act: u64) {
+    queue(mut io, act, START)
+    io.live += 1
+}
+
+pub fn emitted(mut io: Loop) { io.live -= 1 }
+
+/// The next step to run, or None once every computation has emitted.
+pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys, std.sys.Clock } {
+    loop {
+        if io.timers.len() > 0 { fire(m, mut l, mut io) }
+        if io.ready.pop_front() is .Some(r) { return .Some((r.f, r.x)) }
+        if io.live == 0 { return .None }
+        if io.pending == 0 { stop(b"deadlock: every computation waits on a channel") }
+        let now: u64 = std.sys.Clock.now()
+        let at: u64 = io.timers[0].at
+        if at > now { std.sys.Clock.sleep(std.time.nanos(at - now)) }
+    }
+}
+
+priv fn fire(m: Mem, mut l: Lane, mut io: Loop) needs { Sys, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    let due: u64 = 0
+    while due < io.timers.len() && io.timers[due].at <= now {
+        let t: Timer = io.timers[due]
+        due += 1
+        if t.waiter == NO_WAITER {
+            queue(mut io, t.k, UNIT)
+            io.pending -= 1
+        } else if io.waiters[t.waiter].gone {
+            io.spare.push(t.waiter)
+        } else {
+            let w: Waiter = io.waiters[t.waiter]
+            io.waiters[t.waiter].gone = true
+            let late: u64 = give_back(m, mut l, w.item)
+            queue(mut io, w.k, late)
+            io.pending -= 1
+        }
+    }
+    if due > 0 {
+        let rest: Vec<Timer> = []
+        for i in due..io.timers.len() { rest.push(io.timers[i]) }
+        io.timers = move rest
+    }
+}
+
+priv fn give_back(m: Mem, mut l: Lane, item: u64) -> u64 needs { Sys } {
+    box(m, mut l, WAIT, if item == RECEIVER { UNIT } else { item })
+}
+
+priv fn add_timer(mut io: Loop, ms: u64, k: u64, waiter: u64) needs { std.sys.Clock } {
+    let at: u64 = std.sys.Clock.now() + ms * 1000000
+    let i: u64 = io.timers.len()
+    io.timers.push(Timer { at, k, waiter })
+    io.pending += 1
+    while i > 0 && io.timers[i - 1].at > at {
+        io.timers[i] = io.timers[i - 1]
+        i -= 1
+    }
+    io.timers[i] = Timer { at, k, waiter }
+}
+
+/// Frees what parked computations still hold when the program ends early.
+pub fn drain(m: Mem, mut l: Lane, mut io: Loop) needs { Sys } {
+    while io.ready.pop_front() is .Some(r) {
+        sink(m, mut l, r.f)
+        if r.x != START { sink(m, mut l, r.x) }
+    }
+    for t in io.timers {
+        if t.waiter == NO_WAITER { sink(m, mut l, t.k) }
+    }
+    for w in io.waiters {
+        if !w.gone {
+            sink(m, mut l, w.k)
+            if w.item != RECEIVER { sink(m, mut l, w.item) }
+        }
+    }
+    for c in 0..io.chans.len() {
+        while io.chans[c].ring.pop_front() is .Some(v) { sink(m, mut l, v) }
+    }
+}
+
+// An eff_<def> function runs the Bend effect <def> and owns its arguments. One
+// that takes the loop also gets the continuation, and answers PARKED if it
+// kept it.
+
+pub fn eff_io_spawn(_m: Mem, mut _l: Lane, mut io: Loop, act: u64, _k: u64) -> u64 {
+    spawn(mut io, act)
+    UNIT
+}
+
+pub fn eff_io_sleep(_m: Mem, mut _l: Lane, mut io: Loop, ms: u64, k: u64) -> u64 needs { std.sys.Clock } {
+    add_timer(mut io, ms, k, NO_WAITER)
+    PARKED
+}
+
+pub fn eff_chan_new(_m: Mem, mut _l: Lane, mut io: Loop, room: u64, _k: u64) -> u64 {
+    io.chans.push(Chan { room, shut: false, ring: std.VecDeque.new(), waiters: std.VecDeque.new() })
+    io.chans.len() - 1
+}
+
+/// The first computation still waiting on c.
+priv fn first_waiter(mut io: Loop, c: u64) -> Option<u64> {
+    while io.chans[c].waiters.len() > 0 {
+        let w: u64 = io.chans[c].waiters.pop_front() ?? 0
+        if !io.waiters[w].gone {
+            io.chans[c].waiters.push_front(w)
+            return .Some(w)
+        }
+        io.spare.push(w)
+    }
+    .None
+}
+
+/// Resumes the first waiter with x and answers the item it held.
+priv fn wake(m: Mem, mut l: Lane, mut io: Loop, c: u64, x: u64) -> u64 needs { Sys } {
+    let i: u64 = io.chans[c].waiters.pop_front() ?? 0
+    let w: Waiter = io.waiters[i]
+    io.waiters[i].gone = true
+    let answer: u64 = if w.timed { box(m, mut l, READY, x) } else { x }
+    queue(mut io, w.k, answer)
+    if w.timed { io.pending -= 1 } else { io.spare.push(i) }
+    w.item
+}
+
+priv fn park(mut io: Loop, c: u64, k: u64, item: u64, timed: bool) -> u64 {
+    let waiter = Waiter { k, item, timed, gone: false }
+    let w: u64 = io.waiters.len()
+    let spare: u64 = io.spare.len()
+    if spare > 0 {
+        w = io.spare[spare - 1]
+        io.spare.truncate(spare - 1)
+        io.waiters[w] = waiter
+    } else {
+        io.waiters.push(waiter)
+    }
+    io.chans[c].waiters.push_back(w)
+    w
+}
+
+/// Sends without waiting. PARKED means it would have to wait.
+priv fn put_now(m: Mem, mut l: Lane, mut io: Loop, c: u64, v: u64) -> u64 needs { Sys } {
+    if io.chans[c].shut { return box(m, mut l, FAIL, v) }
+    if first_waiter(mut io, c) is .Some(w) {
+        if io.waiters[w].item == RECEIVER {
+            let some: u64 = box(m, mut l, SOME, v)
+            let _ = wake(m, mut l, mut io, c, some)
+            return box(m, mut l, DONE, UNIT)
+        }
+    }
+    if io.chans[c].ring.len() < io.chans[c].room {
+        io.chans[c].ring.push_back(v)
+        return box(m, mut l, DONE, UNIT)
+    }
+    PARKED
+}
+
+/// Receives without waiting. PARKED means it would have to wait.
+priv fn take_now(m: Mem, mut l: Lane, mut io: Loop, c: u64) -> u64 needs { Sys } {
+    if io.chans[c].ring.pop_front() is .Some(v) {
+        if first_waiter(mut io, c) is .Some(_) {
+            let done: u64 = box(m, mut l, DONE, UNIT)
+            let item: u64 = wake(m, mut l, mut io, c, done)
+            io.chans[c].ring.push_back(item)
+        }
+        return box(m, mut l, SOME, v)
+    }
+    if first_waiter(mut io, c) is .Some(w) {
+        if io.waiters[w].item != RECEIVER {
+            let done: u64 = box(m, mut l, DONE, UNIT)
+            let item: u64 = wake(m, mut l, mut io, c, done)
+            return box(m, mut l, SOME, item)
+        }
+    }
+    if io.chans[c].shut { NONE } else { PARKED }
+}
+
+pub fn eff_chan_send(m: Mem, mut l: Lane, mut io: Loop, c: u64, v: u64, k: u64) -> u64 needs { Sys } {
+    let x: u64 = put_now(m, mut l, mut io, c, v)
+    if x == PARKED { let _ = park(mut io, c, k, v, false) }
+    x
+}
+
+pub fn eff_chan_recv(m: Mem, mut l: Lane, mut io: Loop, c: u64, k: u64) -> u64 needs { Sys } {
+    let x: u64 = take_now(m, mut l, mut io, c)
+    if x == PARKED { let _ = park(mut io, c, k, RECEIVER, false) }
+    x
+}
+
+pub fn eff_chan_try_send(m: Mem, mut l: Lane, mut io: Loop, c: u64, v: u64, ms: u64, k: u64) -> u64 needs { Sys, std.sys.Clock } {
+    let x: u64 = put_now(m, mut l, mut io, c, v)
+    attempt(m, mut l, mut io, c, x, v, ms, k)
+}
+
+pub fn eff_chan_try_recv(m: Mem, mut l: Lane, mut io: Loop, c: u64, ms: u64, k: u64) -> u64 needs { Sys, std.sys.Clock } {
+    let x: u64 = take_now(m, mut l, mut io, c)
+    attempt(m, mut l, mut io, c, x, RECEIVER, ms, k)
+}
+
+/// Ready{x} if x came at once, else Wait now or after ms.
+priv fn attempt(m: Mem, mut l: Lane, mut io: Loop, c: u64, x: u64, item: u64, ms: u64, k: u64) -> u64 needs { Sys, std.sys.Clock } {
+    if x != PARKED { return box(m, mut l, READY, x) }
+    if ms == 0 { return give_back(m, mut l, item) }
+    let w: u64 = park(mut io, c, k, item, true)
+    add_timer(mut io, ms, k, w)
+    PARKED
+}
+
+pub fn eff_chan_close(m: Mem, mut l: Lane, mut io: Loop, c: u64, _k: u64) -> u64 needs { Sys } {
+    if io.chans[c].shut { return UNIT }
+    io.chans[c].shut = true
+    while first_waiter(mut io, c) is .Some(w) {
+        let item: u64 = io.waiters[w].item
+        let x: u64 = if item == RECEIVER { NONE } else { box(m, mut l, FAIL, item) }
+        let _ = wake(m, mut l, mut io, c, x)
+    }
+    UNIT
+}

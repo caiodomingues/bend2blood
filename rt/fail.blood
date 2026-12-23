@@ -5,10 +5,30 @@ pub const NAT_OVERFLOW: [u8] = b"a Nat past the largest immediate 2^48-1"
 pub const ARRAY_TOO_DEEP: [u8] = b"an array past the deepest block class 31 (depth + log2 words per cell)"
 pub const TOO_MANY_COPIES: [u8] = b"a value has more than 2^24-1 live copies: keep fewer alive at once, or build it again for some of them (each build counts its own copies)"
 
-/// What a program may do besides compute: any step can run out of memory.
+/// The C library functions that computing may need: any step can run out of
+/// memory and end the program, and Bend takes its float functions from C.
 pub shareable extern service Sys {
     fn write(fd: i32, bytes: [u8]) -> i64 = "write";
     fn exit(code: i32) = "_exit";
+    fn exp(x: f64) -> f64 = "exp";
+    fn log(x: f64) -> f64 = "log";
+    fn log2(x: f64) -> f64 = "log2";
+    fn log10(x: f64) -> f64 = "log10";
+    fn sin(x: f64) -> f64 = "sin";
+    fn cos(x: f64) -> f64 = "cos";
+    fn tan(x: f64) -> f64 = "tan";
+    fn asin(x: f64) -> f64 = "asin";
+    fn acos(x: f64) -> f64 = "acos";
+    fn atan(x: f64) -> f64 = "atan";
+    fn sinh(x: f64) -> f64 = "sinh";
+    fn cosh(x: f64) -> f64 = "cosh";
+    fn tanh(x: f64) -> f64 = "tanh";
+    fn floor(x: f64) -> f64 = "floor";
+    fn ceil(x: f64) -> f64 = "ceil";
+    fn trunc(x: f64) -> f64 = "trunc";
+    fn pow(x: f64, y: f64) -> f64 = "pow";
+    fn atan2(x: f64, y: f64) -> f64 = "atan2";
+    fn fmod(x: f64, y: f64) -> f64 = "fmod";
 }
 
 /// Ends the program with Bend's message format and status.

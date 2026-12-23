@@ -5,24 +5,17 @@ const MAX_DEPTH: u64 = 31
 priv fn cells(m: Mem, a: u64) -> u64 {
     let h: u64 = head(m.w.view_of(), a - NODE)
     assert arity(h) == 0
-    1u64 << (h >> 32)
+    1u64 << (h >> 40)
 }
 
 /// An array of 2^depth cells, each to be `put` before the array is used.
 pub fn array(m: Mem, mut l: Lane, depth: u64) -> u64 needs { Sys } {
     if depth > MAX_DEPTH { stop(ARRAY_TOO_DEEP) }
-    take(m, mut l, depth << 32)
+    take(m, mut l, depth << 40)
 }
 
 /// The cell an index names; indices wrap at the size of the array.
 priv fn cell(m: Mem, a: u64, i: u64) -> u64 { a - NODE + 1 + (i & (cells(m, a) - 1)) }
-
-pub fn pair(m: Mem, mut l: Lane, a: u64, b: u64) -> u64 needs { Sys } {
-    let p: u64 = alloc(m, mut l, 0, 2)
-    put(m, p, 0, a)
-    put(m, p, 1, b)
-    p
-}
 
 // Two tasks may hold the same array through Array.fork, so a write exchanges
 // the cell: each old value then has exactly one owner.
@@ -176,4 +169,17 @@ pub fn array_atomic_fadd(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 nee
 pub fn array_atomic_cas(m: Mem, mut l: Lane, a: u64, i: u64, x: u64, v: u64) -> u64 needs { Sys } {
     let old: u64 = array_cas(m, a, i, x, v)
     pair(m, mut l, a, old)
+}
+
+pub fn array_to_list(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } {
+    let out: u64 = NIL
+    let i: u64 = cells(m, a)
+    while i > 0 {
+        i -= 1
+        let v: u64 = field(m, a, i)
+        keep(m, v, 1)
+        out = cons(m, mut l, CON, v, out)
+    }
+    sink(m, mut l, a)
+    out
 }

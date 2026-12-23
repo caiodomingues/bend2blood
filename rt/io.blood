@@ -1,65 +1,114 @@
 namespace rt
 
-// An eff_<def> function runs the Bend effect <def>: it owns its arguments and
-// returns the result as a word.
-
-/// Consumes a Bend String. A code that is no Unicode scalar becomes U+FFFD.
-priv fn take_text(m: Mem, mut l: Lane, s: u64) -> std.bytes.Bytes needs { Sys } {
-    let out = std.bytes.Bytes.new()
-    let at: u64 = s
-    while is_node(at) {
-        push_char(mut out, field(m, at, 0))
-        let next: u64 = field(m, at, 1)
-        consume(m, mut l, at)
-        at = next
-    }
-    out
-}
-
-priv fn push_char(mut out: std.bytes.Bytes, code: u64) {
-    let c: u64 = if (code >= 0xD800 && code < 0xE000) || code > 0x10FFFF { 0xFFFD } else { code }
-    if c < 0x80 {
-        out.push_byte(c.to_u8())
-        return
-    }
-    if c < 0x800 {
-        out.push_byte((0xC0 | (c >> 6u64)).to_u8())
-    } else {
-        if c < 0x10000 {
-            out.push_byte((0xE0 | (c >> 12u64)).to_u8())
-        } else {
-            out.push_byte((0xF0 | (c >> 18u64)).to_u8())
-            out.push_byte((0x80 | ((c >> 12u64) & 63)).to_u8())
-        }
-        out.push_byte((0x80 | ((c >> 6u64) & 63)).to_u8())
-    }
-    out.push_byte((0x80 | (c & 63)).to_u8())
-}
-
 pub fn eff_io_print(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
     let out = take_text(m, mut l, s)
     out.push_byte(10)
     std.sys.Stdio.write_out(out.view_of())?
-    0
+    UNIT
 }
 
 pub fn eff_io_write(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
     let out = take_text(m, mut l, s)
     std.sys.Stdio.write_out(out.view_of())?
-    0
+    UNIT
+}
+
+pub fn eff_io_print_err(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = take_text(m, mut l, s)
+    out.push_byte(10)
+    std.sys.Stdio.write_err_bytes(out.view_of())?
+    UNIT
+}
+
+pub fn eff_io_now(_m: Mem, mut _l: Lane) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+pub fn eff_io_thread_count(_m: Mem, mut _l: Lane) -> u64 { 1 }
+
+priv fn args() -> Vec<std.bytes.Bytes> needs { std.sys.Env } {
+    let out: Vec<std.bytes.Bytes> = [std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()]
+    let i: u64 = 0
+    while std.sys.Env.arg_bytes(i) is .Some(a) {
+        out.push(move a)
+        i += 1
+    }
+    out
+}
+
+pub fn eff_io_args(m: Mem, mut l: Lane) -> u64 needs { Sys, std.sys.Env } {
+    let all = args()
+    let out: u64 = NIL
+    let i: u64 = all.len()
+    while i > 0 {
+        i -= 1
+        let s: u64 = text(m, mut l, std.text.from_utf8_lossy(all[i].view_of()))
+        out = cons(m, mut l, CON, s, out)
+    }
+    out
+}
+
+pub fn eff_io_args_bytes(m: Mem, mut l: Lane) -> u64 needs { Sys, std.sys.Env } {
+    let all = args()
+    let out: u64 = NIL
+    let i: u64 = all.len()
+    while i > 0 {
+        i -= 1
+        let bytes: u64 = NIL
+        let j: u64 = all[i].len()
+        while j > 0 {
+            j -= 1
+            bytes = cons(m, mut l, CON, all[i].view_of()[j].to_u64(), bytes)
+        }
+        out = cons(m, mut l, CON, bytes, out)
+    }
+    out
+}
+
+/// Fail{(code, message)}.
+priv fn failed(m: Mem, mut l: Lane, code: u64, message: str) -> u64 needs { Sys } {
+    let s: u64 = text(m, mut l, message)
+    let error: u64 = pair(m, mut l, code, s)
+    box(m, mut l, FAIL, error)
+}
+
+pub fn eff_io_get_env(m: Mem, mut l: Lane, name: u64) -> u64 needs { Sys, std.sys.Env } {
+    let key = take_text(m, mut l, name)
+    match std.sys.Env.var_bytes(std.text.from_utf8_lossy(key.view_of())) {
+        .Some(v) => {
+            let s: u64 = text(m, mut l, std.text.from_utf8_lossy(v.view_of()))
+            box(m, mut l, DONE, s)
+        }
+        .None => failed(m, mut l, 2, "No such file or directory")
+    }
+}
+
+pub fn eff_io_random_u32(m: Mem, mut l: Lane) -> u64 needs { Sys, std.sys.Random } {
+    let bytes: Vec<u8> = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => return failed(m, mut l, 5, "Input/output error") }
+    let n: u64 = 0
+    for b in bytes { n = (n << 8) | b.to_u64() }
+    box(m, mut l, DONE, n)
+}
+
+priv fn status(code: u64) -> u8 needs { Sys } {
+    if code > 255 { stop(b"exit code must be in 0..255") }
+    code.to_u8()
 }
 
 pub fn exit(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys } {
-    let status: u64 = field(m, op, 0)
+    let code: u64 = field(m, op, 0)
     consume(m, mut l, op)
-    status.to_u8()
+    status(code)
 }
 
-pub fn halt(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys, std.sys.Stdio } {
-    let status: u64 = field(m, op, 0)
+pub fn halt(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+    let code: u64 = field(m, op, 0)
     let message: u64 = field(m, op, 1)
     consume(m, mut l, op)
-    let out = take_text(m, mut l, message)
-    std.sys.Stdio.eprintln(out.to_str() ?? "")
-    status.to_u8()
+    let _ = eff_io_print_err(m, mut l, message)?
+    status(code)
+}
+
+/// A program may match on the steps of an IO, but not on a request for an effect.
+pub fn plain_step(m: Mem, mut _l: Lane, op: u64) -> u64 needs { Sys } {
+    if tag(m, op) > EXIT { stop(b"runtime fail-stop") }
+    op
 }

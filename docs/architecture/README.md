@@ -23,7 +23,7 @@ This makes dependent types and polymorphism a non-issue, since nothing at run ti
 - **Constructor:** a node with a tag and its live fields.
 - **Closure:** a node whose tag is a code number and whose fields are the captures. `apply` finds the function by that number, because Blood cannot store closures.
 - **Array:** a block of 2^d cells, written in place.
-- **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it.
+- **Effect:** a node with the live arguments and the continuation. The loop in `run` reads it, and `rt/loop.blood` holds the computations that wait for a timer or a channel.
 
 ## Memory
 
@@ -33,7 +33,7 @@ With `--debug`, freed memory is never reused, so any use after free stops the pr
 
 ## Deep recursion
 
-Bend programs recurse as deep as their data. They run on a thread with 64 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
+Bend programs recurse as deep as their data. They run on a thread with 4 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
 
 ## Native versions of Base functions
 
