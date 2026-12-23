@@ -1,6 +1,6 @@
-compile/closure_slab_drop	unsupported	effect dispose
-compile/match_absurd_tail	unsupported	effect keep
-compile/nofk_closure	unsupported	effect flags
+compile/closure_slab_drop	unsupported	closure_slab_drop.c uses term_tag, which only Bend's own runtime has
+compile/match_absurd_tail	unsupported	match_absurd_tail.c uses term_tag, which only Bend's own runtime has
+compile/nofk_closure	unsupported	nofk_closure.c uses term_tag, which only Bend's own runtime has
 eval/efq_arm_value	rejected	Error: a value of type @e:Empty -> Bool cannot be printed (a function, a Type, an erased or dependent field)
 eval/eta_expand_print	rejected	Error: a value of type @n:Nat -> Nat cannot be printed (a function, a Type, an erased or dependent field)
 eval/float_builtin_print	rejected	Error: a value of type @y:F32 -> @z:F32 -> F32 cannot be printed (a function, a Type, an erased or dependent field)
@@ -20,7 +20,7 @@ eval/underscore_print	rejected	Error: a value of type @x:U32 -> Nat cannot be pr
 eval/wildcard_chain_print	rejected	Error: a value of type @x:U32 -> @y:U32 -> Nat cannot be printed (a function, a Type, an erased or dependent field)
 io/array_depth_bound_wide	diff	got bend: out of memory ~ exit 1, want bend: an array past the deepest block class 31 (depth + log2 words per cell) ~ exit 1
 io/audio_frame_clock	rejected	Error: no .c import: AudioTest.clock
-io/audio_linux_progress	unsupported	effect AudioTest.count
+io/audio_linux_progress	unsupported	effect Audio.open
 io/audio_monotonic_clock	rejected	Error: no .c import: wall_clock_backwards
 io/audio_only_close	unsupported	effect Audio.close
 io/audio_only_open	unsupported	effect Audio.open
@@ -32,53 +32,31 @@ io/bundle_own_exports	rejected	Error: no .c import: Bundle.own_exports
 io/bundle_page_input	rejected	Error: no .c import: Bundle.page_input
 io/chan_nested_abandoned	rejected	Error: no .c import: Host.drain
 io/chan_try_gone_bound	rejected	Error: no .c import: Peek.waiters
-io/chan_try_late	unsupported	effect hold
 io/chan_try_release	rejected	Error: no .c import: Host.run
-io/chan_try_wake_timers	unsupported	effect Clock.stop
 io/channel_due_once	rejected	Error: no .c import: Host.receive
-io/cid_capture	unsupported	effect cid_capture_lib:peek
 io/cli_source_location	rejected	Error: no .c import: Cli.source_location
 io/constructor_interchange	rejected	Error: no .c import: Host.constructor_interchange
-io/effect_cid_in_comment	unsupported	effect answer
-io/effect_comment_backslash	unsupported	effect answer
 io/effect_helper_collision	rejected	Error: no .c import: A.run_helper
 io/effect_helper_collision_reverse	rejected	Error: no .c import: A.run
-io/effect_identifier_boundary	unsupported	effect answer
 io/effect_namespace_collision	rejected	Error: no .c import: effect_namespace_lib:value
 io/effect_proto	rejected	Error: no .c import: __proto__
 io/effect_runtime_shadow	rejected	Error: no .c import: Cmp.new
 io/effect_table_size	diff	got False, want True
-io/effect_undefined_word	unsupported	effect word.len
 io/effect_unregistered	rejected	Error: no .c import: unregistered
 io/exit_status	rejected	Error: no .c import: Host.exit_status
 io/f32_host_export	rejected	Error: no .c import: F32.host_export
-io/fifo_eof	unsupported	effect fifo.drain
-io/file_open_fifo_peer	unsupported	effect peer_arm
-io/file_open_interrupted	unsupported	effect Interrupted.arm
-io/file_read_line_interrupted	unsupported	effect Interrupted.arm
-io/file_read_line_stdout_order	unsupported	effect read_arm
+io/file_read_line_stdout_order	unsupported	file_read_line_stdout_order.c uses io_busy, which only Bend's own runtime has
 io/file_read_no_ffi	rejected	Error: no .c import: ffi_absent
 io/file_read_prompt	rejected	Error: no .c import: Host.prompt_input
-io/file_read_short	unsupported	effect short.file
-io/file_read_stdout_order	unsupported	effect raw_two
 io/file_size_no_ffi	rejected	Error: no .c import: ffi_absent
-io/file_write_at_append_fd	unsupported	effect Fd.append
-io/file_write_at_control	unsupported	effect Control.arm
-io/file_write_interrupted	unsupported	effect Interrupted.arm
-io/file_write_zero	unsupported	effect Stall.open
-io/foreign_arrow_arity	unsupported	effect twice
-io/foreign_fused_fid	unsupported	effect answer
-io/foreign_only_fid	unsupported	effect answer
-io/foreign_runtime_apply	unsupported	effect native.apply
-io/foreign_runtime_apply_tail	unsupported	effect native.apply
-io/foreign_shared	unsupported	effect shared.make
-io/foreign_types	unsupported	effect tree.make
-io/get_env_eq	unsupported	effect put_eq
-io/heap_large_reuse	unsupported	effect Heap.check
-io/help_flood	unsupported	effect Flood.tick
+io/foreign_fused_fid	unsupported	foreign_fused_fid.c uses task_node, which only Bend's own runtime has
+io/foreign_only_fid	unsupported	foreign_only_fid.c uses task_node, which only Bend's own runtime has
+io/foreign_runtime_apply	unsupported	foreign_runtime_apply.c uses task_node, which only Bend's own runtime has
+io/foreign_runtime_apply_tail	unsupported	foreign_runtime_apply.c uses task_node, which only Bend's own runtime has
+io/heap_large_reuse	unsupported	heap_large_reuse.c uses ALC_AT, which only Bend's own runtime has
 io/html_script_types	rejected	Error: no .c import: HTML.script_types
 io/js_closure_host	rejected	Error: no .c import: Clo.host_tail
-io/marshal_array_depth	unsupported	effect exchange
+io/marshal_array_depth	unsupported	marshal_array_depth.c uses term_aux, which only Bend's own runtime has
 io/marshal_bool_strict	rejected	Error: no .c import: flop
 io/marshal_char_scalar	rejected	Error: no .c import: echo
 io/marshal_char_strict	rejected	Error: no .c import: star
@@ -87,7 +65,6 @@ io/marshal_closure	rejected	Error: no .c import: fold2
 io/marshal_deep_value	rejected	Error: no .c import: list_new
 io/marshal_erased_binders	rejected	Error: no .c import: scale
 io/marshal_erased_fields	rejected	Error: no .c import: box_val
-io/marshal_imported_nullary	unsupported	effect marshal_imported_nullary_type:tag.off
 io/marshal_nat_number	rejected	Error: no .c import: zero
 io/marshal_nat_pair	rejected	Error: no .c import: top
 io/marshal_native_forms	rejected	Error: no .c import: five
@@ -95,11 +72,10 @@ io/marshal_proof_null	rejected	Error: no .c import: keep
 io/marshal_string_scalar	rejected	Error: no .c import: low
 io/marshal_type_null	rejected	Error: no .c import: gauge
 io/marshal_u32_integer	rejected	Error: no .c import: zero
-io/mic_linux_restart	unsupported	effect MicTest.cases
+io/mic_linux_restart	unsupported	mic_linux_restart.c uses term_aux, which only Bend's own runtime has
 io/mic_rate	unsupported	effect Mic.open
 io/mic_silent	rejected	Error: no .c import: MicTest.lane
 io/module_export_keys	rejected	Error: no .c import: Module.export_keys
-io/nat_host_bounds	unsupported	effect get
 io/nat_host_export	rejected	Error: no .c import: Nat.host_export
 io/nat_host_neg	rejected	Error: no .c import: get
 io/output_input_links	rejected	Error: no .c import: Output.input_links
@@ -112,32 +88,18 @@ io/reenter_closure	rejected	Error: no .c import: wrap
 io/reenter_scheduler	rejected	Error: no .c import: Host.nested
 io/runtime_gpu_huge	rejected	Error: no .c import: Host.runtime_gpu_huge
 io/runtime_gpu_invalid	rejected	Error: no .c import: Host.runtime_gpu_invalid
-io/select_eintr	unsupported	effect Idle.park
 io/shared_module_state	rejected	Error: no .c import: Tick.bump
 io/stack_fault_trap	diff	got BEFORE ~ exit 132, want BEFORE ~ bend: memory fault (machine stack overflow?)
-io/stdout_file_order	unsupported	effect wait_for_write
-io/stream_epipe	unsupported	effect Epipe.write
+io/stdout_file_order	unsupported	stdout_file_order.c uses io_busy, which only Bend's own runtime has
 io/stream_write_zero	rejected	Error: no .c import: Stream.write_zero
-io/tcp_accept_interrupted	unsupported	effect Interrupted.port
-io/tcp_connect_interrupted	unsupported	effect Interrupted.port
 io/tcp_connect_no_ffi	rejected	Error: no .c import: ffi_absent
-io/tcp_recv_interrupted	unsupported	effect Interrupted.pair
-io/tcp_send_interrupted	unsupported	effect Interrupted.pair
-io/tcp_text_residue	unsupported	effect Host.small_send
 io/timer_no_ffi	rejected	Error: no .c import: Timer.hide
 io/u32_host_export	rejected	Error: no .c import: U32.host_export
-io/u32_to_f32_host_zero	unsupported	effect uint_zero
-io/udp_recv_interrupted	unsupported	effect Interrupted.port
-io/udp_send_interrupted	unsupported	effect Interrupted.port
-io/udp_send_no_ffi	unsupported	effect UdpNoFfi.arm
-io/within_overdue	unsupported	effect chan_try_late:hold
 io/write_empty	rejected	Error: no .c import: Stdout.hold
-io/zone	unsupported	effect put_tz
-reg/closure_value_owns	unsupported	effect heap.check
-reg/far_import	unsupported	effect ../io/far_types:far.make
+reg/closure_value_owns	unsupported	closure_value_owns.c uses a32_load_acq, which only Bend's own runtime has
 reg/interp_arm_share	rejected	Error: a value of type Type cannot be printed (a function, a Type, an erased or dependent field)
 run/harness_cache_compile_double	rejected	Error: a value of type @n:Nat -> Nat cannot be printed (a function, a Type, an erased or dependent field)
 run/harness_cache_purity_grow	rejected	Error: a value of type @n:Nat -> Nat cannot be printed (a function, a Type, an erased or dependent field)
 run/harness_cache_purity_shrink	rejected	Error: a value of type @n:Nat -> Nat cannot be printed (a function, a Type, an erased or dependent field)
 run/harness_cache_stats_flip	rejected	Error: a value of type @c:Cmp -> Cmp cannot be printed (a function, a Type, an erased or dependent field)
-run/list_rebox_sum	unsupported	effect heap.check
+run/list_rebox_sum	unsupported	list_rebox_sum.c uses a32_load, which only Bend's own runtime has

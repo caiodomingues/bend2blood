@@ -6,13 +6,13 @@ A compiler from [Bend 2](https://github.com/bendlang/bend) to [Blood](https://gi
 
 ## Status
 
-Of 737 programs in Bend's own test suites, 540 compile and print the expected output with no leaked memory. 61 do not work yet, most of them because of effects written in C. Bend itself does not compile 82 others to a native program, and 54 only test its checker.
+Of 737 programs in Bend's own test suites, 578 compile and print the expected output with no leaked memory. 23 do not work yet, most of them because their C code depends on the inside of Bend's own runtime. Bend itself does not compile 82 others to a native program, and 54 only test its checker.
 
-Works: the whole pure language (data types, closures, polymorphism, dependent types, `U32`, `F32`, `Nat`, strings, arrays, deep recursion), printing the value of a pure `main`, and these effects: console output, arguments, environment, clock, random numbers, `IO.sleep`, `IO.spawn`, `IO.fork`, channels, files, TCP, UDP and `Process.run`.
+Works: the whole pure language (data types, closures, polymorphism, dependent types, `U32`, `F32`, `Nat`, strings, arrays, deep recursion), printing the value of a pure `main`, and these effects: console output, arguments, environment, clock, time zone, random numbers, `IO.sleep`, `IO.spawn`, `IO.fork`, channels, files, TCP, UDP and `Process.run`.
 
 Parallel lets (`a b = f(x) g(y)`) run on several threads.
 
-Not yet: windows and audio. Programs that define their own effects in C or JavaScript cannot work. [`test/known.tsv`](test/known.tsv) has the full list.
+Also works: [effects that you write in C](#effects-in-c). Not yet: windows and audio. Effects that exist only in JavaScript cannot work. [`test/known.tsv`](test/known.tsv) has the full list.
 
 Not planned: GPU execution. A Bend `!` call runs on the CPU.
 
@@ -39,6 +39,14 @@ cd out && blood test --all-reaching --engine native
 ```
 
 Bend proves a law about the source. The test looks for mistakes in the compiled code. Laws over `Nat` run on small numbers. Laws over other types run on 400 values made from the type of each variable, with up to 8 levels of constructors, and a failure prints the values. Laws that involve `F32`, functions, arrays, type parameters or conditions are skipped, and the command lists them. A law whose numbers pass 2^48-1 stops the test, since that is the largest `Nat` here.
+
+## Effects in C
+
+A def whose body is `import "./clock.c"` is an effect written in C. The compiler puts that file in the package, so `blood build` needs clang, and an error in the C code names your file and line.
+
+The C code can use what Bend's [guide to effects](https://github.com/bendlang/bend/blob/main/guide/EFFECTS.md) lists, including `io_wait_on` to wait without stopping other computations and `io_work` to run on another thread. The rest of Bend's runtime, such as `e.mem`, `term_aux` or `FID`, does not exist here: a file that uses it does not compile.
+
+If the C code needs a library, add `libs` to the `Link` in the generated `package.blood`.
 
 ## Calling Bend from Blood
 

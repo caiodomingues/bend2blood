@@ -30,6 +30,8 @@ pub extern service Posix {
     fn stat(path: Path, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
     fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl";
     fn select(top: i32, mut reads: FdSet, mut writes: FdSet, errors: u64, mut wait: TimeVal) -> i32 fails { std.os.Errno } = "select";
+    /// On macOS, plain select refuses descriptors past 1023.
+    fn select_any(top: i32, mut reads: FdSet, mut writes: FdSet, errors: u64, mut wait: TimeVal) -> i32 fails { std.os.Errno } = "select$$DARWIN_EXTSN";
     fn socket(domain: i32, kind: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket";
     fn bind(fd: i32, at: std.os.SockAddrIn, len: u32) -> i32 fails { std.os.Errno } = "bind";
     fn listen(fd: i32, backlog: i32) -> i32 fails { std.os.Errno } = "listen";
@@ -42,6 +44,7 @@ pub extern service Posix {
     fn sendto(fd: i32, data: [u8], flags: i32, at: std.os.SockAddrIn, len: u32) -> i64 fails { std.os.Errno } = "sendto";
     fn recvfrom(fd: i32, mut into: [u8], flags: i32, mut at: std.os.SockAddrIn, mut len: std.os.SockLen) -> i64 fails { std.os.Errno } = "recvfrom";
     fn signal(sig: i32, handler: u64) -> u64 = "signal";
+    fn raise(sig: i32) -> i32 = "raise";
     fn pipe(mut ends: Pipe) -> i32 fails { std.os.Errno } = "pipe";
     fn actions_init(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_init";
     fn actions_destroy(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_destroy";
@@ -111,12 +114,19 @@ pub fn Watch.has(w: Watch, fd: i32, out: bool) -> bool {
 pub fn Watch.wait(mut w: Watch, ns: u64) needs { Sys, Posix } {
     let us: u64 = (ns + 999) / 1000
     let time = TimeVal { seconds: (us / 1000000).to_i64(), micros: (us % 1000000).to_i64() }
-    let _ = Posix.select(w.top + 1, mut w.reads, mut w.writes, 0, mut time) catch {
+    w.select(mut time) catch {
         std.os.Errno { code } => {
             if code != std.os.EINTR { stop(b"the poller failed") }
             w = Watch.new()
-            0i32
         }
+    }
+}
+
+priv fn Watch.select(mut w: Watch, mut time: TimeVal) needs { Posix } fails { std.os.Errno } {
+    let _ = if std.os.target() is .MacOs {
+        Posix.select_any(w.top + 1, mut w.reads, mut w.writes, 0, mut time)?
+    } else {
+        Posix.select(w.top + 1, mut w.reads, mut w.writes, 0, mut time)?
     }
 }
 

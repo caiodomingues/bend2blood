@@ -1,0 +1,175 @@
+namespace rt
+
+@repr(C) @derive(Copy)
+pub struct Reply { state: u64, word: u64, work: u64, made: u64, wait: u64, fd: i32, events: i32 }
+
+/// Effects written in C, see foreign/effects.c.
+pub extern service Effects {
+    fn run(id: u64, items: |std.ffi.Ctx, u64, mut [u64]| -> u64, ctx: std.ffi.Ctx, args: [u64], mut reply: Reply) = "bend_effect_run";
+    fn resume(work: u64, items: |std.ffi.Ctx, u64, mut [u64]| -> u64, ctx: std.ffi.Ctx, mut reply: Reply) = "bend_effect_resume";
+    fn made(work: u64, mut into: [u64]) = "bend_effect_made";
+    fn text(work: u64, i: u64, mut into: [u8]) = "bend_effect_text";
+    fn free(work: u64) = "bend_effect_free";
+    fn wake() -> i32 = "bend_effect_wake";
+    fn flush(all: i32) = "bend_effect_flush";
+    fn helped() -> u64 = "bend_effect_helped";
+}
+
+const ANSWERED: u64 = 0
+const WAITS: u64 = 1
+/// A word at least this names a thing in the list of the effect.
+const MADE: u64 = 9223372036854775808
+const TEXT: u64 = 18446744073709551615
+
+/// An effect that waits for a descriptor or for a time.
+@derive(Copy)
+struct Away { work: u64, k: u64, fd: i32, events: i32, until: u64 }
+
+/// The effects in C that have not answered yet.
+pub struct Foreign {
+    /// Sorted by time; equal times keep their order.
+    priv away: Vec<Away>
+    /// Those that a helper thread works for, with their continuations.
+    priv helped: Map<u64, u64>
+}
+
+pub fn Foreign.new() -> Foreign { Foreign { away: [], helped: Map.new() } }
+
+pub fn Foreign.waits(f: Foreign) -> bool { f.away.len() > 0 || f.helped.len() > 0 }
+
+/// Runs the C effect number id, which owns args.
+pub fn foreign(m: Mem, mut l: Lane, mut io: Loop, id: u64, args: [u64], k: u64) -> u64 needs { Sys, Effects, std.sys.Clock } {
+    let reply = empty()
+    Effects.run(id, |_ctx: std.ffi.Ctx, list: u64, mut into: [u64]| -> u64 { items(m, list, mut into) }, std.ffi.Ctx.null(), args, mut reply)
+    settle(m, mut l, mut io, k, reply)
+}
+
+/// Copies the first fields of a list's nodes to into, after their number, and
+/// answers what follows them. Borrows the list.
+priv fn items(m: Mem, list: u64, mut into: [u64]) -> u64 {
+    let at: u64 = list
+    let n: u64 = 0
+    while is_node(at) && n + 1 < into.len() {
+        n += 1
+        into[n] = field(m, at, 0)
+        at = field(m, at, 1)
+    }
+    into[0] = n
+    at
+}
+
+priv fn empty() -> Reply { Reply { state: 0, word: 0, work: 0, made: 0, wait: 0, fd: 0, events: 0 } }
+
+priv fn settle(m: Mem, mut l: Lane, mut io: Loop, k: u64, r: Reply) -> u64 needs { Sys, Effects, std.sys.Clock } {
+    if r.state == ANSWERED {
+        let x: u64 = built(m, mut l, r)
+        Effects.free(r.work)
+        return x
+    }
+    if r.state == WAITS {
+        let until: u64 = if r.wait == NEVER { NEVER } else { std.sys.Clock.now() + r.wait }
+        park_foreign(mut io.foreign.away, Away { work: r.work, k, fd: r.fd, events: r.events, until })
+    } else {
+        io.foreign.helped.insert(r.work, k)
+    }
+    PARKED
+}
+
+/// Builds what the effect made, drops what it consumed, and answers its word.
+priv fn built(m: Mem, mut l: Lane, r: Reply) -> u64 needs { Sys, Effects } {
+    if r.made == 0 { return r.word }
+    let list: Vec<u64> = Vec.filled(r.made * 4, 0)
+    Effects.made(r.work, mut list)
+    let nodes: Vec<u64> = []
+    for i in 0..r.made {
+        let tag: u64 = list[i * 4]
+        let fields: u64 = list[i * 4 + 1]
+        let a: u64 = list[i * 4 + 2]
+        if tag == TEXT {
+            let bytes: Vec<u8> = Vec.filled(a, 0)
+            Effects.text(r.work, i, mut bytes)
+            nodes.push(text(m, mut l, std.text.from_utf8_lossy(bytes)))
+        } else if fields == 0 {
+            sink(m, mut l, found(nodes, a))
+            nodes.push(0)
+        } else {
+            let n: u64 = alloc(m, mut l, tag, fields)
+            put(m, n, 0, found(nodes, a))
+            if fields == 2 { put(m, n, 1, found(nodes, list[i * 4 + 3])) }
+            nodes.push(n)
+        }
+    }
+    found(nodes, r.word)
+}
+
+priv fn found(nodes: [u64], x: u64) -> u64 { if x >= MADE { nodes[x - MADE] } else { x } }
+
+pub fn Foreign.watch(f: Foreign, mut w: Watch) needs { Sys, Effects } {
+    for x in f.away {
+        if (x.events & 1) != 0 { w.add(x.fd, false) }
+        if (x.events & 2) != 0 { w.add(x.fd, true) }
+    }
+    if f.helped.len() > 0 { w.add(Effects.wake(), false) }
+}
+
+/// When the first of them has waited long enough.
+pub fn Foreign.next(f: Foreign) -> u64 { if f.away.len() > 0 { f.away[0].until } else { NEVER } }
+
+priv fn park_foreign(mut away: Vec<Away>, x: Away) {
+    let i: u64 = away.len()
+    away.push(x)
+    while i > 0 && away[i - 1].until > x.until {
+        away[i] = away[i - 1]
+        i -= 1
+    }
+    away[i] = x
+}
+
+/// Resumes those that waited until `now`, in the order of their times.
+pub fn due_foreign(m: Mem, mut l: Lane, mut io: Loop, now: u64) needs { Sys, Effects, std.sys.Clock } {
+    let away: Vec<Away> = []
+    if io.foreign.next() <= now { away = std.mem.take(mut io.foreign.away) }
+    for x in away {
+        if x.until <= now { resume(m, mut l, mut io, x.work, x.k) } else { park_foreign(mut io.foreign.away, x) }
+    }
+}
+
+/// Writes what C code has printed, so that it comes before what Bend prints next.
+pub fn flush() needs { Effects } { Effects.flush(0) }
+
+/// Before the program ends. What waits may own values that only its C code
+/// knows, so the program then ends without a look at what is left.
+pub fn end_loop(io: Loop, status: u8) -> u8 needs { Sys, Effects } {
+    Effects.flush(1)
+    if io.foreign.waits() { quit(status) }
+    status
+}
+
+/// Resumes what w found ready, and what has waited until now.
+pub fn go_foreign(m: Mem, mut l: Lane, mut io: Loop, w: Watch, now: u64) needs { Sys, Effects, std.sys.Clock } {
+    if io.foreign.helped.len() > 0 && w.has(Effects.wake(), false) {
+        loop {
+            let work: u64 = Effects.helped()
+            if work == 0 { break }
+            let k: u64 = io.foreign.helped.remove(work) ?? 0
+            resume(m, mut l, mut io, work, k)
+        }
+    }
+    let away: Vec<Away> = std.mem.take(mut io.foreign.away)
+    for x in away {
+        let ready: bool = ((x.events & 1) != 0 && w.has(x.fd, false)) || ((x.events & 2) != 0 && w.has(x.fd, true))
+        if ready || x.until <= now { resume(m, mut l, mut io, x.work, x.k) } else { park_foreign(mut io.foreign.away, x) }
+    }
+}
+
+priv fn resume(m: Mem, mut l: Lane, mut io: Loop, work: u64, k: u64) needs { Sys, Effects, std.sys.Clock } {
+    let reply = empty()
+    Effects.resume(work, |_ctx: std.ffi.Ctx, list: u64, mut into: [u64]| -> u64 { items(m, list, mut into) }, std.ffi.Ctx.null(), mut reply)
+    let x: u64 = settle(m, mut l, mut io, k, reply)
+    if x != PARKED { queue(mut io, k, x) }
+}
+
+pub fn Foreign.drain(m: Mem, mut l: Lane, f: Foreign) needs { Sys } {
+    for x in f.away { sink(m, mut l, x.k) }
+    for k in f.helped.values() { sink(m, mut l, k) }
+}

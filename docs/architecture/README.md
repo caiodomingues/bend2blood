@@ -64,6 +64,8 @@ The call stays on the thread of the caller. The first version ran it on a thread
 
 One loop runs all IO computations on the main thread. An effect tries its system call at once. If the call would block, the computation parks as a `Wait` (`rt/wait.blood`), the loop runs others, and `select` says when to try again. `Process.run` is a `Child` with three pipes in the same loop.
 
+Effects that a program writes in C go through `src/effects.ts`. It replaces `CID(name)` in their files, as Bend does, and joins them with `foreign/effects.c` into one C file. `foreign/effects.c` has the functions that Bend's guide lists, over the values of `rt`. `foreign/foreign.blood` takes the place of the empty `rt/foreign.blood` and calls them. C never touches the heap: it reads lists through a callback, and what it makes or consumes is a list of nodes that Blood goes through when the effect answers.
+
 Reads and writes of files on disk run directly on the loop, so a very large one delays other computations. Bend uses helper threads there. Blood tasks are no replacement: a task stuck in a system call keeps one of the pool's few places, and programs with forks need them all.
 
 The exception is opening a FIFO, which blocks until the other end opens. A thread does that one call. It shares no memory with the program and talks to it through two pipes.
@@ -85,7 +87,7 @@ The programs in `test/libs` are Blood apps that call a library. With `--laws`, l
 - After `Array.fork`, a plain read or write that races with a write to the same cell is undefined when cells hold nodes. Bend has atomics for `U32` and `F32` cells only.
 - A `Word` fits in one value, so a program that sets a bit past the 62nd stops with an error. `U32` and `F32` are not affected.
 - A node can have at most 2^24-1 references. Bend does not count those to constants, so `Array.new` with a constant node works there at depth 24 and stops here.
-- Out of scope: GPU execution (`!` runs on the CPU), windows, audio, the Windows system, and user effects written in C or JavaScript.
+- Out of scope: GPU execution (`!` runs on the CPU), windows, audio, the Windows system, user effects written in JavaScript, and those in C that use parts of Bend's runtime that its guide does not list.
 
 ## Alternatives considered
 

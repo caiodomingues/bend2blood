@@ -1,0 +1,21 @@
+namespace rt
+
+// For programs without effects written in C. The compiler puts
+// foreign/foreign.blood in its place for the others.
+
+pub extern service Effects {
+    fn wake() -> i32 = "bend_effect_wake";
+}
+
+@derive(Copy)
+pub struct Foreign {}
+
+pub fn Foreign.new() -> Foreign { Foreign {} }
+pub fn Foreign.waits(_f: Foreign) -> bool { false }
+pub fn Foreign.watch(_f: Foreign, mut _w: Watch) needs { Sys, Effects } {}
+pub fn Foreign.next(_f: Foreign) -> u64 { NEVER }
+pub fn go_foreign(_m: Mem, mut _l: Lane, mut _io: Loop, _w: Watch, _now: u64) needs { Sys, Effects } {}
+pub fn due_foreign(_m: Mem, mut _l: Lane, mut _io: Loop, _now: u64) needs { Sys, Effects } {}
+pub fn flush() needs { Effects } {}
+pub fn end_loop(_io: Loop, status: u8) -> u8 { status }
+pub fn Foreign.drain(_m: Mem, mut _l: Lane, _f: Foreign) needs { Sys } {}

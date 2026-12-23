@@ -46,6 +46,7 @@ pub struct Loop {
     waits: Vec<Wait>
     children: Vec<Child>
     lines: Vec<Line>
+    foreign: Foreign
     priv turns: u64
 }
 
@@ -55,7 +56,7 @@ const LOOK: u64 = 64
 const LONG_WAIT: u64 = 3600000000000
 
 pub fn Loop.new() -> Loop {
-    Loop { ready: std.VecDeque.new(), timers: [], pending: 0, waiters: [], spare: [], chans: [], live: 0, waits: [], children: [], lines: [], turns: 0 }
+    Loop { ready: std.VecDeque.new(), timers: [], pending: 0, waiters: [], spare: [], chans: [], live: 0, waits: [], children: [], lines: [], foreign: Foreign.new(), turns: 0 }
 }
 
 /// Queues f applied to x.
@@ -74,12 +75,12 @@ pub fn Loop.wait(mut io: Loop, move w: Wait) -> u64 {
     PARKED
 }
 
-priv fn watches(io: Loop) -> bool { io.waits.len() > 0 || io.children.len() > 0 }
+priv fn watches(io: Loop) -> bool { io.waits.len() > 0 || io.children.len() > 0 || io.foreign.waits() }
 
 /// The next step to run, or None once every computation has emitted.
-pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys, Posix, std.sys.Clock } {
+pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys, Posix, Effects, std.sys.Clock } {
     loop {
-        if io.timers.len() > 0 { fire(m, mut l, mut io) }
+        if io.timers.len() > 0 || io.foreign.next() != NEVER { fire(m, mut l, mut io) }
         io.turns += 1
         if io.turns % LOOK == 0 && watches(io) { look(m, mut l, mut io, 0) }
         if io.ready.pop_front() is .Some(r) { return .Some((r.f, r.x)) }
@@ -96,7 +97,7 @@ pub fn next(m: Mem, mut l: Lane, mut io: Loop) -> Option<(u64, u64)> needs { Sys
 }
 
 /// Waits at most ns for a descriptor, and resumes what can go on.
-priv fn look(m: Mem, mut l: Lane, mut io: Loop, ns: u64) needs { Sys, Posix, std.sys.Clock } {
+priv fn look(m: Mem, mut l: Lane, mut io: Loop, ns: u64) needs { Sys, Posix, Effects, std.sys.Clock } {
     let w = Watch.new()
     let soon: u64 = NEVER
     for x in io.waits {
@@ -107,6 +108,8 @@ priv fn look(m: Mem, mut l: Lane, mut io: Loop, ns: u64) needs { Sys, Posix, std
         c.watch(mut w)
         if c.next() < soon { soon = c.next() }
     }
+    io.foreign.watch(mut w)
+    if io.foreign.next() < soon { soon = io.foreign.next() }
     let now: u64 = std.sys.Clock.now()
     let left: u64 = if soon > now { soon - now } else { 0 }
     w.wait(if left < ns { left } else { ns })
@@ -129,6 +132,7 @@ priv fn look(m: Mem, mut l: Lane, mut io: Loop, ns: u64) needs { Sys, Posix, std
             .None => io.children.push(move child)
         }
     }
+    go_foreign(m, mut l, mut io, w, after)
 }
 
 priv fn go_on(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sys, Posix, std.sys.Clock } {
@@ -146,11 +150,12 @@ priv fn go_on(m: Mem, mut l: Lane, mut io: Loop, move w: Wait) -> u64 needs { Sy
     }
 }
 
-priv fn fire(m: Mem, mut l: Lane, mut io: Loop) needs { Sys, std.sys.Clock } {
+priv fn fire(m: Mem, mut l: Lane, mut io: Loop) needs { Sys, Effects, std.sys.Clock } {
     let now: u64 = std.sys.Clock.now()
     let due: u64 = 0
     while due < io.timers.len() && io.timers[due].at <= now {
         let t: Timer = io.timers[due]
+        due_foreign(m, mut l, mut io, t.at)
         due += 1
         if t.waiter == NO_WAITER {
             queue(mut io, t.k, UNIT)
@@ -165,6 +170,7 @@ priv fn fire(m: Mem, mut l: Lane, mut io: Loop) needs { Sys, std.sys.Clock } {
             io.pending -= 1
         }
     }
+    due_foreign(m, mut l, mut io, now)
     if due > 0 {
         let rest: Vec<Timer> = []
         for i in due..io.timers.len() { rest.push(io.timers[i]) }
@@ -192,6 +198,7 @@ priv fn add_timer(mut io: Loop, ms: u64, k: u64, waiter: u64) needs { std.sys.Cl
 pub fn drain(m: Mem, mut l: Lane, mut io: Loop) needs { Sys } {
     for w in io.waits { sink(m, mut l, w.k) }
     for c in io.children { sink(m, mut l, c.k) }
+    Foreign.drain(m, mut l, io.foreign)
     while io.ready.pop_front() is .Some(r) {
         sink(m, mut l, r.f)
         if r.x != START { sink(m, mut l, r.x) }

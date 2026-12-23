@@ -5,6 +5,9 @@ import type { Kind } from "./ir.ts";
 export const RT_DIR = path.join(import.meta.dir, "..", "rt");
 /** Files that a library has besides those of rt, or instead of them. */
 const LIBRARY_DIR = path.join(import.meta.dir, "..", "library");
+/** The same for a program that has effects written in C. */
+const FOREIGN_DIR = path.join(import.meta.dir, "..", "foreign");
+const C_PRELUDE = "effects.c";
 
 /** `// bend <def> <hash>` above a function makes it the native version of that def. */
 export const NATIVE = /^\/\/ bend (\S+) (\S+)\n(?:@inline(?:\(always\))? )?pub fn (\w+)\(([^)]*)\)/gm;
@@ -31,13 +34,18 @@ export type Runtime = {
   types(fn: string): { args: Held[]; ret: Held };
   /** True when the function also takes the event loop, and the continuation last. */
   uses_loop(fn: string): boolean;
-  fails(fn: string): boolean;
   /** C functions that a package with these files must declare. */
   symbols(files: Iterable<string>): string[];
   readonly files: ReadonlyMap<string, string>;
   /** The same for a library. */
   readonly library: ReadonlyMap<string, string>;
+  /** The same for a program that has effects written in C. */
+  readonly foreign: ReadonlyMap<string, string>;
+  /** The C code that such effects build on. */
+  readonly c_prelude: string;
 };
+
+const read = (dir: string) => fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")] as const);
 
 export function runtime_read(): Runtime {
   const files = new Map<string, string>();
@@ -82,9 +90,10 @@ export function runtime_read(): Runtime {
       return t;
     },
     uses_loop: (fn) => heap.get(fn)!.includes("mut io: Loop"),
-    fails: (fn) => heap.get(fn)!.includes(" fails "),
-    symbols: (texts) => [...new Set([...texts].flatMap((text) => [...text.matchAll(/^ +fn .* = "(\w+)";$/gm)].map((x) => x[1])))],
+    symbols: (texts) => [...new Set([...texts].flatMap((text) => [...text.matchAll(/^ +fn .* = "([\w$]+)";$/gm)].map((x) => x[1])))],
     files,
-    library: new Map([...files, ...fs.readdirSync(LIBRARY_DIR).map((f) => [f, fs.readFileSync(path.join(LIBRARY_DIR, f), "utf8")] as const)]),
+    library: new Map([...files, ...read(LIBRARY_DIR)]),
+    foreign: new Map([...files, ...read(FOREIGN_DIR).filter(([f]) => f !== C_PRELUDE)]),
+    c_prelude: fs.readFileSync(path.join(FOREIGN_DIR, C_PRELUDE), "utf8"),
   };
 }

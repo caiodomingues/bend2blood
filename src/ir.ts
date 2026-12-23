@@ -113,7 +113,8 @@ export type Def<P extends Phase> = {
   many: number | null;
 };
 
-export type Effect = { name: string; tag: number; args: number };
+/** c: its own C code runs it, not the runtime. */
+export type Effect = { name: string; tag: number; args: number; c: boolean };
 
 export type Program<P extends Phase> = {
   defs: Def<P>[];
@@ -121,6 +122,8 @@ export type Program<P extends Phase> = {
   codes: DefId[];
   locals: Locals;
   effects: Effect[];
+  /** The C code of the effects that have their own. */
+  c_source: string | null;
   entry:
     | { $: "io"; main: DefId; emit: DefId }
     /** show writes the value to standard output. */

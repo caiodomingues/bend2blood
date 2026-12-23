@@ -1,22 +1,35 @@
 namespace rt
 
-pub fn eff_io_print(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+/// Ends the program like a system tool whose reader has left: by SIGPIPE, even
+/// if an effect has turned that off.
+priv fn lost(kind: std.sys.IoKind) needs { Sys, Posix } {
+    if kind is .BrokenPipe {
+        let _ = Posix.signal(13, 0)
+        let _ = Posix.raise(13)
+    }
+    stop(b"a short write on a standard stream")
+}
+
+pub fn eff_io_print(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, Posix, Effects, std.sys.Stdio } {
     let out = take_text(m, mut l, s)
     out.push_byte(10)
-    std.sys.Stdio.write_out(out.view_of())?
+    flush()
+    std.sys.Stdio.write_out(out.view_of()) catch { std.sys.IoError { kind, .. } => lost(kind) }
     UNIT
 }
 
-pub fn eff_io_write(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn eff_io_write(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, Posix, Effects, std.sys.Stdio } {
     let out = take_text(m, mut l, s)
-    std.sys.Stdio.write_out(out.view_of())?
+    flush()
+    std.sys.Stdio.write_out(out.view_of()) catch { std.sys.IoError { kind, .. } => lost(kind) }
     UNIT
 }
 
-pub fn eff_io_print_err(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn eff_io_print_err(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, Posix, Effects, std.sys.Stdio } {
     let out = take_text(m, mut l, s)
     out.push_byte(10)
-    std.sys.Stdio.write_err_bytes(out.view_of())?
+    flush()
+    std.sys.Stdio.write_err_bytes(out.view_of()) catch { std.sys.IoError { kind, .. } => lost(kind) }
     UNIT
 }
 
@@ -162,11 +175,11 @@ pub fn exit(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys } {
     status(code)
 }
 
-pub fn halt(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn halt(m: Mem, mut l: Lane, op: u64) -> u8 needs { Sys, Posix, Effects, std.sys.Stdio } {
     let code: u64 = field(m, op, 0)
     let message: u64 = field(m, op, 1)
     consume(m, mut l, op)
-    let _ = eff_io_print_err(m, mut l, message)?
+    let _ = eff_io_print_err(m, mut l, message)
     status(code)
 }
 

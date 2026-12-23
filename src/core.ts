@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
+import { CFiles, c_file } from "./effects.ts";
 import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Export, type Local, Locals, type Port, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
 import { lower_laws } from "./laws.ts";
 import type { Runtime } from "./rt.ts";
@@ -60,6 +61,7 @@ export function lower(book: Bend.Book, rt: Runtime, goal: Goal): Program<"raw"> 
   const codes: DefId[] = [];
   const locals = new Locals();
   const effects = new Map<string, Effect>();
+  const c_files = new CFiles({ rejected: (m) => new Rejected(m), unsupported: (m) => new Unsupported(m) });
   const queue: (() => void)[] = [];
   const queued = new Set<DefId>();
   let opened = SHOW_VARS;
@@ -208,13 +210,13 @@ export function lower(book: Bend.Book, rt: Runtime, goal: Goal): Program<"raw"> 
 
   /** An effect is a node the event loop reads: its live arguments, then its continuation. */
   function effect(k: string): { params: Local[]; body: Raw } {
-    if (!rt.effect(k)) {
-      if (!tld(k).i!.some((f) => f.endsWith(".c"))) throw new Rejected(`Error: no .c import: ${k}`);
-      throw new Unsupported(`effect ${k}`);
-    }
+    const d = tld(k);
+    const c = c_file(k, d.i!, rt);
+    if (c && "error" in c) throw c.error === "none" ? new Rejected(`Error: no .c import: ${k}`) : new Unsupported(`effect ${k}`);
+    if (c) c_files.add(c.path, d.m ?? "");
     const params = doms(k).filter(is_live).map((x) => local(shape(x[2])));
     const tag = EFFECT_TAG + effects.size;
-    effects.set(k, { name: k, tag, args: params.length - 1 });
+    effects.set(k, { name: k, tag, args: params.length - 1, c: c !== null });
     return { params, body: { $: "ret", e: { $: "node", tag, xs: params.map(ref) } } };
   }
 
@@ -631,8 +633,22 @@ export function lower(book: Bend.Book, rt: Runtime, goal: Goal): Program<"raw"> 
 
   const start = entry();
   for (let job = queue.shift(); job; job = queue.shift()) job();
+  if (!c_files.empty) {
+    const both = Object.entries(book.tlds).find(([k, t]) => t.$ === "Def" && t.i && Object.hasOwn(book.ctrs, k));
+    if (both) throw new Rejected(`Error: ${Bend.name_key(both[0])} names both a constructor and a foreign def: name one apart`);
+  }
+  const ids = new Map([...effects.keys()].map((k, id) => [k, id]));
+  const c_source = c_files.empty ? null : c_files.source(rt.c_prelude, effects.size, (k) => {
+    if (Object.hasOwn(book.ctrs, k)) {
+      const { tag, fields } = ctor(k);
+      return { $: "ctor", tag, fields: fields.filter(is_live).length, packed: packed(k) };
+    }
+    const id = ids.get(k);
+    if (id !== undefined) return { $: "effect", id };
+    return Object.hasOwn(book.tlds, k) ? { $: "def" } : null;
+  });
   return {
-    defs, codes, locals, effects: [...effects.values()], entry: start,
+    defs, codes, locals, effects: [...effects.values()], c_source, entry: start,
   };
 }
 

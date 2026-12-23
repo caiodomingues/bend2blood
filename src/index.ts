@@ -34,7 +34,8 @@ export type Compiled = { ok: true; files: ReadonlyMap<string, string>; laws: Law
 /** The name of a library, from its file. */
 export function library_name(file: string): string {
   const name = path.basename(file, ".bend").replace(/\W/g, "_").toLowerCase();
-  return /^[a-z]/.test(name) && blood_name(name) === name && !["std", "rt", "app"].includes(name) ? name : `lib_${name}`;
+  // generated code has variables of one letter, and Blood would read x.rt as a field of x
+  return /^[a-z](?!\d*$)/.test(name) && blood_name(name) === name && !["std", "rt", "app"].includes(name) ? name : `lib_${name}`;
 }
 
 export async function compile(file: string, opts: Options = {}): Promise<Compiled> {

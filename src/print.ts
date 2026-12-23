@@ -331,16 +331,20 @@ _ => rt.absurd()
     if (e.$ === "value") {
       return `let r: u64 = ${main}\nlet _ = ${called(e.show, `, ${held("r", "u64", kind(params.get(e.show)![0]))}`, levels)}\nreturn 0`;
     }
-    const effects = p.effects.map((x) => {
-      const fn = rt.effect_fn(x.name);
-      const cs = [...Array(x.args).keys()].map((c) => `, c${c}`).join("");
-      const args = rt.uses_loop(fn) ? `m, mut l, mut io${cs}, k` : `m, mut l${cs}`;
+    const effects = p.effects.map((x, id) => {
+      const cs = [...Array(x.args).keys()].map((c) => `c${c}`);
+      const call = () => {
+        if (x.c) return `rt.foreign(m, mut l, mut io, ${id}, [${cs.join(", ") || "0u64"}], k)`;
+        const fn = rt.effect_fn(x.name);
+        const args = ["m", "mut l", ...rt.uses_loop(fn) ? ["mut io", ...cs, "k"] : cs];
+        return `rt.${fn}(${args.join(", ")})`;
+      };
       return [
         `${x.tag} => {`,
         ...[...Array(x.args).keys()].map((c) => `let c${c}: u64 = rt.field(m, op, ${c})`),
         `let k: u64 = rt.field(m, op, ${x.args})`,
         "rt.consume(m, mut l, op)",
-        `let r: u64 = rt.${fn}(${args})${rt.fails(fn) ? "?" : ""}`,
+        `let r: u64 = ${call()}`,
         "if r == rt.PARKED { break }",
         "turn -= 1",
         "if turn == 0 {",
@@ -370,18 +374,18 @@ break
 }
 rt.EXIT => {
 rt.drain(m, mut l, mut io)
-return rt.exit(m, mut l, op)
+return rt.end_loop(io, rt.exit(m, mut l, op))
 }
 rt.HALT => {
 rt.drain(m, mut l, mut io)
-return rt.halt(m, mut l, op)?
+return rt.end_loop(io, rt.halt(m, mut l, op))
 }
 ${effects.join("\n")}
 _ => { return rt.absurd().to_u8() }
 }
 }
 }
-0`;
+${opts.debug ? "rt.drain(m, mut l, mut io)\n" : ""}rt.end_loop(io, 0)`;
   }
 
   /**
@@ -501,24 +505,24 @@ ${p.entry.exports.map(exported).join("\n\n")}
     return package_of(name, "", `${name}_tests.blood`, `${defs}\n${p.entry.laws.map(law).join("\n\n")}\n`);
   }
   const text = `${defs}
-fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { ${SERVICES} } fails { std.sys.IoError } {
+fn run(m: rt.Mem, mut l: rt.Lane) -> u8 needs { ${SERVICES} } {
 ${run()}
 }
 
 @c_fn("bend_main")
 priv fn bend_main(_arg: u64) -> u64 {
-provide { rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live, std.os.Libc } {
+provide { rt.Sys, rt.Posix, rt.Effects, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live, std.os.Libc } {
 let m = rt.Mem.new(${opts.debug ? DEBUG_WORDS : HEAP_WORDS}, ${opts.debug}, rt.thread_option(${forks ? "std.os.cpu_count()" : "1"}))
 let l = rt.open_thread(m, 0)
 ${forks ? `let status: u8 = 0
 provide { std.tasks.PoolTasks } {
 scope {
 let workers = [fork { work(m, id) } for id in 1..m.jobs.threads()]
-status = run(m, mut l) catch { _ => 1 }
+status = run(m, mut l)
 ${opts.debug ? "" : "rt.quit(status)\n"}rt.stop_workers(m)
 for w in move workers { std.tasks.Task.join_ok(move w) }
 }
-}` : "let status: u8 = run(m, mut l) catch { _ => 1 }"}
+}` : "let status: u8 = run(m, mut l)"}
 ${opts.debug ? `rt.close(m, mut l)
 if m.live() != 0 {
 std.sys.Stdio.eprintln("bend2blood: \${m.live()} nodes leaked")
@@ -539,12 +543,15 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
   return package_of(name, `    entry: "${name}.main"\n`, "main.blood", text);
 
   function package_of(name: string, entry: string, file: string, text: string): Map<string, string> {
-    const symbols = JSON.stringify([...rt.symbols(rt.files.values()), "bend_main", "bend_open"]);
+    const used = p.c_source === null || p.entry.$ !== "io" ? rt.files : rt.foreign;
+    const symbols = JSON.stringify([...rt.symbols(used.values()), "bend_main", "bend_open"]);
+    const link = used === rt.foreign ? `, common: Link { c_sources: ["rt/effects.c"], c_flags: ["-O2"] }` : "";
     const files = new Map([
-      ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n${entry}    ffi: Ffi { symbols: ${symbols} }\n}\n`],
+      ["package.blood", `Package {\n    name: "${name}"\n    version: "0.1.0"\n${entry}    ffi: Ffi { symbols: ${symbols}${link} }\n}\n`],
       [file, text],
     ]);
-    for (const [f, s] of rt.files) files.set(`rt/${f}`, opts.debug ? s : unchecked(s));
+    for (const [f, s] of used) files.set(`rt/${f}`, opts.debug ? s : unchecked(s));
+    if (link) files.set("rt/effects.c", p.c_source!);
     return files;
   }
 
@@ -572,7 +579,7 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
 }
 
 /** Parts of the runtime that only programs with effects use. */
-const IO_FILES = new Set(["file.blood", "io.blood", "loop.blood", "net.blood", "posix.blood", "process.blood", "start.blood", "wait.blood"]);
+const IO_FILES = new Set(["file.blood", "foreign.blood", "io.blood", "loop.blood", "net.blood", "posix.blood", "process.blood", "start.blood", "wait.blood"]);
 
 /** Room for the longest message of rt.stop. */
 const MESSAGE = 256;
@@ -651,7 +658,7 @@ const MADE_CASES = 400;
 const MAX_SIZE = 8;
 
 /** What running effects may need. */
-const SERVICES = "rt.Sys, rt.Posix, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random";
+const SERVICES = "rt.Sys, rt.Posix, rt.Effects, rt.Threads, rt.Opener, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Random";
 
 /** What each thread does with jobs. It calls apply, so it cannot live in rt. */
 const WORK = `
