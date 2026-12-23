@@ -28,6 +28,9 @@ export function join(p: Program<"raw">): Program<"raw"> {
   };
 
   const is_word = (a: Atom) => a.$ === "word" || p.locals.is_word(a.v);
+  /** The same call can answer different types, and one local cannot hold both. */
+  const alike = (a: Local, b: Local) => held(a) === held(b);
+  const held = (v: Local) => p.locals.rec(v) ? null : p.locals.get(v);
   const movable = (b: Let) =>
     (b.e.$ === "op" || b.e.$ === "call") && p.locals.is_word(b.v) && rhs_atoms(b.e).every(is_word);
 
@@ -37,7 +40,7 @@ export function join(p: Program<"raw">): Program<"raw"> {
     const go = (b: Raw): Raw => {
       if (b.$ !== "let") return b;
       const free = rhs_atoms(b.e).every((a) => a.$ === "word" || !inner.has(a.v));
-      const twin = movable(b) && free ? find(no, key(b.e)) : null;
+      const twin = movable(b) && free ? find(no, (o) => key(o.e) === key(b.e) && alike(o.v, b.v)) : null;
       if (twin === null) {
         inner.add(b.v);
         return { ...b, k: go(b.k) };
@@ -79,6 +82,7 @@ export function join(p: Program<"raw">): Program<"raw"> {
     };
     const go = (a: Raw, b: Raw): Raw => {
       if (ok && a.$ === "let" && b.$ === "let") {
+        ok &&= alike(a.v, b.v);
         const e = rhs(a.e, b.e);
         mine.add(a.v);
         same.set(b.v, a.v);
@@ -119,15 +123,15 @@ const head = (e: Rhs) => {
     case "borrow": return `${e.$} ${e.op}`;
     case "call": return `call ${e.f}`;
     case "clo": return `clo ${e.code}`;
-    case "node": return `node ${e.tag}`;
+    case "node": return `node ${e.tag} ${e.packed === true}`;
     default: return e.$;
   }
 };
 const key = (e: Rhs) => `${head(e)} ${rhs_atoms(e).map(show).join(" ")}`;
 
-/** The local that b sets to e before it branches. */
-function find(b: Raw, e: string): Local | null {
-  for (; b.$ === "let"; b = b.k) if (key(b.e) === e) return b.v;
+/** The first local before b branches whose let passes the test. */
+function find(b: Raw, f: (b: Let) => boolean): Local | null {
+  for (; b.$ === "let"; b = b.k) if (f(b)) return b.v;
   return null;
 }
 

@@ -91,7 +91,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   /** A closure owns what it holds, so what is lent to the call gets a reference. */
   function closure(c: Call, name: string): string[] {
     const xs = c.xs.slice(0, -1);
-    const keeps = c.xs.flatMap((a, i) => lent.get(c.f)!.has(i) && a.$ === "var" ? [`rt.keep(m, v${a.v}, 1)`] : []);
+    const keeps = c.xs.flatMap((a, i) => lent.get(c.f)!.has(i) && a.$ === "var" && !p.locals.is_word(a.v) ? [`rt.keep(m, v${a.v}, 1)`] : []);
     const [pre, x] = rhs({ $: "clo", code: c.f, xs }, name);
     return [...keeps, ...(pre.length === 0 ? [`let ${name}: u64 = ${x}`] : pre)];
   }
