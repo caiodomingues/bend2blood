@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Locals, type Program, free, rhs_atoms } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Locals, type Program, entry_defs, free, rhs_atoms } from "./ir.ts";
 import { cyclic_groups, walk } from "./opt.ts";
 
 type Raw = Body<"raw">;
@@ -24,7 +24,7 @@ export function lend(p: Program<"raw">): Program<"raw"> {
   const defs = new Map(p.defs.map((d) => [d.id, d]));
   const group = cyclic_groups(p);
   // applying a closure would have to come back to sink, and lose the tail call
-  const fixed = new Set<DefId>(p.entry.$ === "io" ? [p.entry.main, p.entry.emit] : [p.entry.main, p.entry.show]);
+  const fixed = new Set<DefId>(entry_defs(p));
   for (const d of p.defs) {
     walk(d.body, (b) => (b.$ === "let" || b.$ === "ret") && b.e.$ === "clo" && fixed.add(b.e.code));
   }

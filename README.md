@@ -31,6 +31,15 @@ A program uses all cores by default. `./program +RTS --threads 4` sets the numbe
 
 `--debug` adds checks for memory errors and leaks. It is slower and never reuses memory.
 
+`--laws` compiles the laws of a file instead of its `main`, as a test that runs both sides of each law on small numbers:
+
+```sh
+bun src/cli.ts file.bend -o out --laws
+cd out && blood test --all-reaching --engine native
+```
+
+Bend proves a law about the source. The test looks for mistakes in the compiled code. So far it covers laws that take and compare only `Nat`, and the command lists the others. A law whose numbers pass 2^48-1 stops the test, since that is the largest `Nat` here.
+
 ## Speed
 
 On a CPU, between twice as fast as the C that Bend itself produces and twice as slow. That C can also use the GPU, which is much faster on some programs. All 17 of Bend's runtime benchmarks give the right answer. Seconds with 8 threads on an 8-core Mac, CPU only (`--gpu off` for Bend), median of three runs:

@@ -1,4 +1,4 @@
-import { type Body, type Def, type DefId, type Local, type Program, type Rhs, test_binds } from "./ir.ts";
+import { type Body, type Def, type DefId, type Local, type Program, type Rhs, entry_defs, test_binds } from "./ir.ts";
 
 type Owned = Body<"owned">;
 type If = Extract<Owned, { $: "if" }>;
@@ -133,7 +133,7 @@ function inlined(p: Program<"owned">, cyclic: ReadonlySet<DefId>): Set<DefId> {
   const defs = new Map(p.defs.map((d) => [d.id, d]));
   const out = new Set<DefId>();
   const sizes = new Map<DefId, number>();
-  const kept = new Set([...cyclic, ...p.codes, ...Object.values(p.entry)]);
+  const kept = new Set([...cyclic, ...p.codes, ...entry_defs(p)]);
   const size = (id: DefId): number => {
     const hit = sizes.get(id);
     if (hit !== undefined) return hit;

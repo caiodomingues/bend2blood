@@ -124,8 +124,22 @@ export type Program<P extends Phase> = {
   entry:
     | { $: "io"; main: DefId; emit: DefId }
     /** show writes the value to standard output. */
-    | { $: "value"; main: DefId; show: DefId };
+    | { $: "value"; main: DefId; show: DefId }
+    /** No program, but laws to test. */
+    | { $: "laws"; laws: Law[] };
 };
+
+/** Two defs that must answer the same for any numbers. */
+export type Law = { name: string; vars: string[]; left: DefId; right: DefId };
+
+/** The defs that the printed code calls by itself. Their signatures must stay. */
+export function entry_defs({ entry: e }: { entry: Program<Phase>["entry"] }): DefId[] {
+  switch (e.$) {
+    case "io": return [e.main, e.emit];
+    case "value": return [e.main, e.show];
+    case "laws": return e.laws.flatMap((l) => [l.left, l.right]);
+  }
+}
 
 export function rhs_atoms(e: Rhs): Atom[] {
   return e.$ === "atom" ? [e.a] : e.$ === "text" ? [] : e.xs;

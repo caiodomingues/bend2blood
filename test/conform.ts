@@ -19,6 +19,8 @@ const SUITES = ["run", "compile", "reg", "base", "eval", "io"];
 /** Programs in test/programs run once with each of these numbers of threads. */
 const OWN = "programs";
 const THREADS = [1, 2, 8];
+/** Files in test/laws are compiled with --laws. Their `#|` lines are the laws it skips. */
+const LAWS = "laws";
 /** Output of the checker itself, not of a compiled program. */
 const CHECKER = /SOME PROOFS|ALL PROOFS|^Error/m;
 
@@ -49,16 +51,23 @@ const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replac
 
 async function check(name: string, dir: string, flags = values.release ? [] : ["--debug"]): Promise<Result> {
   const own = name.startsWith(OWN + "/");
-  const file = path.join(own ? import.meta.dir : TESTS, name + ".bend");
+  const laws = name.startsWith(LAWS + "/");
+  const file = path.join(own || laws ? import.meta.dir : TESTS, name + ".bend");
   const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
   const want = trimmed(lines.map((l) => l.slice(2)).join("\n"));
   if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
   const result = (status: Status, detail = ""): Result => ({ name, status, detail: brief(detail) });
 
-  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, ...flags], ROOT, 60);
+  const c = await run(["bun", path.join(ROOT, "src/cli.ts"), file, "-o", dir, ...flags, ...(laws ? ["--laws"] : [])], ROOT, 60);
   if (c.code === 3) return result("unsupported", c.err.replace("bend2blood: not supported yet: ", ""));
   if (c.code === 1 && !c.err.includes("Bun v")) return result("rejected", c.err);
   if (c.code !== 0) return result("crash", c.err.match(/^.*[Ee]rror: .*$/m)?.[0] ?? c.err);
+  if (laws) {
+    const t = await run(["blood", "test", "--all-reaching", "--engine", "native"], dir, 120);
+    if (t.code !== 0) return result("diff", t.out + t.err);
+    const got = trimmed(c.out.split("\n").slice(1).join("\n"));
+    return got === want ? result("pass") : result("diff", `got ${brief(got)}, want ${brief(want)}`);
+  }
   const program = "./" + path.basename(name);
   const b = await run(["blood", "build", "-o", program], dir, 120);
   if (b.code !== 0) return result("build", b.err || b.out);
@@ -74,8 +83,8 @@ async function check(name: string, dir: string, flags = values.release ? [] : ["
   return result("pass");
 }
 
-const names = [...SUITES, OWN].flatMap((s) =>
-  fs.readdirSync(path.join(s === OWN ? import.meta.dir : TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
+const names = [...SUITES, OWN, LAWS].flatMap((s) =>
+  fs.readdirSync(path.join(s === OWN || s === LAWS ? import.meta.dir : TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
 ).filter((n) => positionals.length === 0 || positionals.some((p) => n.includes(p)));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend2blood-"));

@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, free, rhs_atoms, test_binds } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, entry_defs, free, rhs_atoms, test_binds } from "./ir.ts";
 
 /** Largest def copied into every caller, in IR nodes. One with a single call is always copied. */
 const SMALL = 16;
@@ -333,7 +333,7 @@ export function cyclic_groups(p: Program<"raw">): ReadonlyMap<DefId, number> {
 function reachable(p: Program<"raw">): Program<"raw"> {
   const defs = new Map(p.defs.map((d) => [d.id, d]));
   const seen = new Set<DefId>();
-  const work = p.entry.$ === "io" ? [p.entry.main, p.entry.emit] : [p.entry.main, p.entry.show];
+  const work = entry_defs(p);
   while (work.length > 0) {
     const id = work.pop()!;
     if (seen.has(id)) continue;

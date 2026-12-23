@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rec, type Rhs, type Shape, rhs_atoms } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rec, type Rhs, type Shape, entry_defs, rhs_atoms } from "./ir.ts";
 import { READS, optimize, walk } from "./opt.ts";
 
 /** Each round opens one more level of records in records. */
@@ -46,7 +46,7 @@ export function repeats(b: Raw): boolean {
 function make_plan(p: Program<"raw">): Plan {
   // a closure stores its captures one by one and gets one argument, so the
   // code it points to keeps its signature
-  const fixed = new Set<DefId>(p.entry.$ === "io" ? [p.entry.main, p.entry.emit] : [p.entry.main, p.entry.show]);
+  const fixed = new Set<DefId>(entry_defs(p));
   for (const d of p.defs) {
     walk(d.body, (b) => (b.$ === "let" || b.$ === "ret") && b.e.$ === "clo" && fixed.add(b.e.code));
   }
