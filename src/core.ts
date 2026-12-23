@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
-import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, type Program, type Rhs, free } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, type Program, type Rec, type Rhs, type Shape, free } from "./ir.ts";
 import type { Runtime } from "./rt.ts";
 
 // The only module that sees Bend's own types.
@@ -53,10 +53,12 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   const defs: Def<"raw">[] = [];
   const codes: DefId[] = [];
   const words = new Set<Local>();
+  const records = new Map<Local, Rec>();
   const effects = new Map<string, Effect>();
   const queue: (() => void)[] = [];
   const queued = new Set<DefId>();
   let count = 0;
+  let opened = SHOW_VARS;
 
   const memo = <T>(f: (k: string) => T) => {
     const seen = new Map<string, T>();
@@ -66,16 +68,17 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     };
   };
 
-  const local = (word = false): Local => {
+  const local = (s: Shape | null = null): Local => {
     count += 1;
-    if (word) words.add(count);
+    if (s === "word") words.add(count);
+    else if (s) records.set(count, s);
     return count;
   };
   const ref = (v: Local): Atom => ({ $: "var", v });
   const word = (n: number | bigint): Atom => ({ $: "word", n: BigInt(n) });
   const wrap = (pending: Pending, k: Raw): Raw => pending.reduceRight<Raw>((b, p) => "e" in p ? { $: "let", ...p, k: b } : { $: "fork", ...p, k: b }, k);
-  const bind = (out: Pending, e: Rhs, isWord = false): Atom => {
-    const v = local(isWord);
+  const bind = (out: Pending, e: Rhs, s: Shape | null = null): Atom => {
+    const v = local(s);
     out.push({ v, e });
     return ref(v);
   };
@@ -105,9 +108,26 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     return adt?.$ === "ADT" && adt.c.every((c) => !ctor(c.k).fields.some(is_live));
   });
 
-  function word_type(T: Term): boolean {
+  /** `deep` bounds how far fields are looked into. */
+  function shape(T: Term, deep = 3): Shape | null {
     const t = Bend.term_wnf(book, T);
-    return t.$ === "ADT" && (WORD_TYPES.has(t.k) || enum_type(t.k));
+    if (t.$ !== "ADT") return null;
+    if (WORD_TYPES.has(t.k) || enum_type(t.k)) return "word";
+    const adt = book.tlds[t.k];
+    if (deep === 0 || adt?.$ !== "ADT" || adt.c.length !== 1) return null;
+    const fields: (Shape | null)[] = [];
+    let tel = Bend.tele_fill(book, adt.c[0].T, t.x, Bend.ctx_nil());
+    for (let d = Bend.tele_open(book, tel); d; d = Bend.tele_open(book, tel)) {
+      if (d.q.$ !== "None") fields.push(shape(d.A, deep - 1));
+      opened += 1;
+      tel = d.B(Bend.Var(d.k, opened));
+    }
+    return { tag: 0, fields };
+  }
+
+  /** The type of k applied to args. */
+  function result(k: string, args: Term[]): Shape | null {
+    return shape(Bend.tele_fill(book, tld(k).T, args, Bend.ctx_nil()));
   }
 
   function strip(t: Term): Term {
@@ -143,10 +163,12 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
 
   const arity = (k: string) => tld(k).i ? doms(k).length : tld(k).n;
 
-  function need(id: DefId, make: () => { params: Local[]; body: Raw }): DefId {
+  type Made = { params: Local[]; body: Raw; record?: Rec | null };
+
+  function need(id: DefId, make: () => Made): DefId {
     if (!queued.has(id)) {
       queued.add(id);
-      queue.push(() => defs.push({ id, ...make() }));
+      queue.push(() => defs.push({ id, record: null, many: null, ...make() }));
     }
     return id;
   }
@@ -157,16 +179,18 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       if (d.i) return effect(k);
       if (!d.e) throw new Unsupported(`${k} has no body and no runtime version`);
       const ds = doms(k).slice(0, d.n);
-      const args = ds.map((x): Atom => is_live(x) ? ref(local(word_type(x[2]))) : ZERO);
+      const args = ds.map((x): Atom => is_live(x) ? ref(local(shape(x[2]))) : ZERO);
       const params = args.flatMap((a) => a.$ === "var" ? [a.v] : []);
-      return { params, body: body(new Map(), Bend.term_higher(d.e), args, k) };
+      const { doms: all, ret } = Bend.tele_unbind(book, d.T);
+      const record = all.length === d.n ? shape(ret) : null;
+      return { params, body: body(new Map(), Bend.term_higher(d.e), args, k), record: record === "word" ? null : record };
     });
   }
 
   /** An effect is a node the event loop reads: its live arguments, then its continuation. */
   function effect(k: string): { params: Local[]; body: Raw } {
     if (!rt.effect(k)) throw new Unsupported(`effect ${k}`);
-    const params = doms(k).filter(is_live).map((x) => local(word_type(x[2])));
+    const params = doms(k).filter(is_live).map((x) => local(shape(x[2])));
     const tag = EFFECT_TAG + effects.size;
     effects.set(k, { name: k, tag, args: params.length - 1 });
     return { params, body: { $: "ret", e: { $: "node", tag, xs: params.map(ref) } } };
@@ -177,7 +201,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     return op ? { $: "op", op, xs: live } : { $: "call", f: def(k), xs: live };
   }
 
-  function code(id: DefId, make: () => { params: Local[]; body: Raw }): DefId {
+  function code(id: DefId, make: () => Made): DefId {
     if (!queued.has(id)) codes.push(id);
     return need(id, make);
   }
@@ -186,7 +210,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   function partial(k: string, at: number, live: Atom[]): Rhs {
     const ds = doms(k).slice(0, arity(k));
     const id = code(`${k}/${at}`, () => {
-      const params = ds.slice(0, at + 1).map((x, i) => i === at || is_live(x) ? local(word_type(x[2])) : null);
+      const params = ds.slice(0, at + 1).map((x, i) => i === at || is_live(x) ? local(shape(x[2])) : null);
       const next = params.flatMap((v, i) => v !== null && is_live(ds[i]) ? [ref(v)] : []);
       return {
         params: params.filter((v) => v !== null),
@@ -236,7 +260,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     const calls = heavy.map(({ body: b }): Call => {
       const caps = [...free(b)];
       // a closure needs an argument, so a call without any gets a dummy one
-      const params = caps.length > 0 ? caps : [local(true)];
+      const params = caps.length > 0 ? caps : [local("word")];
       const id = code(`fork ${local()}`, () => ({ params, body: b }));
       return { $: "call", f: id, xs: caps.length > 0 ? caps.map(ref) : [ZERO] };
     });
@@ -289,14 +313,14 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     const { tag, fields } = ctor(t.k);
     const out: Pending = [];
     const s = (book.ctrs[t.k].f === "IO.OP" ? bind(out, { $: "op", op: "plain_step", xs: [s0] })
-      : s0.$ === "var" ? s0 : bind(out, { $: "atom", a: s0 }, true)) as Extract<Atom, { $: "var" }>;
+      : s0.$ === "var" ? s0 : bind(out, { $: "atom", a: s0 }, "word")) as Extract<Atom, { $: "var" }>;
     const other = strip(t.m);
     const orelse = other.$ === "Efq" ? null : body(env, other, [s, ...rest], self);
     const arm = (test: Extract<Raw, { $: "if" }>["t"], fs: Atom[]): Raw =>
       wrap(out, { $: "if", s: s.v, t: test, yes: body(env, t.h, [...fs, ...rest], self), no: orelse });
     if (t.k === "Zero") return arm({ $: "zero" }, []);
     if (t.k === "Succ") {
-      const pred = local(true);
+      const pred = local("word");
       return arm({ $: "succ", pred }, [ref(pred)]);
     }
     if (t.k === "ALeaf") {
@@ -309,10 +333,10 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     }
     if (t.k === "WNil") return body(env, t.h, rest, self);
     if (t.k === "WCon") {
-      const [low, high] = [local(true), local(true)];
+      const [low, high] = [local("word"), local("word")];
       return arm({ $: "bits", low, rest: high }, [ref(low), ref(high)]);
     }
-    const fs = fields.map((x): Atom => is_live(x) ? ref(local(word_type(x[2]))) : ZERO);
+    const fs = fields.map((x): Atom => is_live(x) ? ref(local(shape(x[2]))) : ZERO);
     return arm({ $: "ctor", tag, binds: fs.flatMap((a) => a.$ === "var" ? [a.v] : []) }, fs);
   }
 
@@ -362,10 +386,10 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       let x = strip(t.x[0]);
       for (; x.$ === "Ctr" && x.k === "Succ"; n += 1n) x = strip(x.x[0]);
       const a = expr(env, out, x);
-      return a.$ === "word" ? word(a.n + n) : bind(out, { $: "op", op: "nat_add", xs: [a, word(n)] }, true);
+      return a.$ === "word" ? word(a.n + n) : bind(out, { $: "op", op: "nat_add", xs: [a, word(n)] }, "word");
     }
     if (t.k === "WCon") {
-      return bind(out, { $: "op", op: "word_con", xs: t.x.slice(-2).map((x) => expr(env, out, x)) }, true);
+      return bind(out, { $: "op", op: "word_con", xs: t.x.slice(-2).map((x) => expr(env, out, x)) }, "word");
     }
     if (t.k === "ALeaf" || t.k === "ANode") {
       const leaves = cells(t);
@@ -388,8 +412,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       done = Math.min(args.length, arity(head.k));
       const live = args.slice(0, done).flatMap((x, i) => erased(i) ? [] : [arg(x, i)]);
       if (done < arity(head.k)) return bind(out, partial(head.k, done, live));
-      const T = Bend.tele_unbind(book, tld(head.k).T);
-      f = bind(out, call(head.k, live), T.doms.length === done && word_type(T.ret));
+      f = bind(out, call(head.k, live), result(head.k, args.slice(0, done)));
     } else {
       f = expr(env, out, head);
     }
@@ -426,10 +449,8 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   // Show: writes a value in Bend's own syntax, by its type
   // ----
 
-  let opened = SHOW_VARS;
-
   const write = (out: Pending, s: string) => write_text(out, bind(out, { $: "text", s }));
-  const write_text = (out: Pending, a: Atom) => bind(out, { $: "op", op: "show_out", xs: [a] }, true);
+  const write_text = (out: Pending, a: Atom) => bind(out, { $: "op", op: "show_out", xs: [a] }, "word");
 
   /** `inside` is the bracket of a list or tuple whose rest this value is. */
   function show_value(out: Pending, T: Term, x: Atom, inside: string): void {
@@ -460,10 +481,10 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       return names.get(v)!;
     });
     const f = need(`show ${key} ${inside}`, () => {
-      const v = local(word_type(t));
+      const v = local(shape(t));
       return { params: [v], body: show_ctors(t, v, inside) };
     });
-    bind(out, { $: "call", f, xs: [x] }, true);
+    bind(out, { $: "call", f, xs: [x] }, "word");
   }
 
   function show_ctors(t: Of<"ADT">, v: Local, inside: string): Raw {
@@ -485,7 +506,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
       for (let i = 0, d = Bend.tele_open(book, tel); d; i += 1, d = Bend.tele_open(book, tel)) {
         if (d.q.$ === "None") throw new Unsupported("printing a constructor with an erased field");
         if (open === "[" ? i === 0 && inside === open : i > 0) write(out, ", ");
-        const field = local(word_type(d.A));
+        const field = local(shape(d.A));
         binds.push(field);
         show_value(out, d.A, ref(field), i === 1 && open !== "{" ? open : "");
         opened += 1;
@@ -499,7 +520,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   const start = entry();
   for (let job = queue.shift(); job; job = queue.shift()) job();
   return {
-    defs, codes, words, effects: [...effects.values()], entry: start,
+    defs, codes, words, records, effects: [...effects.values()], entry: start,
   };
 }
 

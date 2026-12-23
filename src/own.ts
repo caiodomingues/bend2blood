@@ -43,6 +43,12 @@ export function own(p: Program<"raw">): Program<"owned"> {
         counted(b.vs).forEach((v) => next.add(v));
         return keeps(xs, later, { ...b, k: go(b.k, next) });
       }
+      case "lets": {
+        const later = free(b.k);
+        const next = new Set([...live].filter((v) => later.has(v) || !b.e.xs.some((a) => a.$ === "var" && a.v === v)));
+        counted(b.vs).forEach((v) => next.add(v));
+        return keeps(b.e.xs, later, { ...b, k: go(b.k, next) });
+      }
       case "if": {
         const inner = new Set(live);
         counted(test_binds(b.t)).forEach((v) => inner.add(v));

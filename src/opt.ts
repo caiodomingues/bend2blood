@@ -1,4 +1,4 @@
-import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, free, rhs_atoms, test_binds } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Local, type Program, type Rhs, type Shape, free, rhs_atoms, test_binds } from "./ir.ts";
 
 /** Largest def copied into every caller, in IR nodes. One with a single call is always copied. */
 const SMALL = 16;
@@ -8,7 +8,7 @@ const LARGE = 400;
 /** Tag of Base's Tuple, which array reads answer with. */
 const TUPLE = 0;
 /** Reads that answer (array, value). The borrowing read answers only the value. */
-const READS = new Set(["array_get", "array_get_unchecked"]);
+export const READS = new Set(["array_get", "array_get_unchecked"]);
 
 /** What is known of a local: how it was built, or its value. */
 type Known = Extract<Rhs, { $: "node" | "clo" }> | { $: "word"; n: bigint };
@@ -20,6 +20,7 @@ type Known = Extract<Rhs, { $: "node" | "clo" }> | { $: "word"; n: bigint };
  */
 export function optimize(p: Program<"raw">): Program<"raw"> {
   const words = new Set(p.words);
+  const records = new Map(p.records);
   const source = new Map(p.defs.map((d) => [d.id, d]));
   const done = new Map<DefId, Def<"raw">>();
   const loops = cyclic(p);
@@ -29,11 +30,18 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
   let next = 0;
   const seen = (v: Local) => { next = Math.max(next, v + 1); };
   words.forEach(seen);
+  records.forEach((_, v) => seen(v));
   p.defs.forEach((d) => [...d.params, ...binders(d.body)].forEach(seen));
 
   const fresh = (v: Local): Local => {
     if (words.has(v)) words.add(next);
+    const r = records.get(v);
+    if (r) records.set(next, r);
     return next++;
+  };
+  const learn = (v: Local, s: Shape | null | undefined) => {
+    if (s === "word") words.add(v);
+    else if (s) records.set(v, s);
   };
 
   function optimized(id: DefId): Def<"raw"> {
@@ -86,6 +94,10 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
           b.vs.forEach((v, i) => inner.set(v, { $: "var", v: vs[i] }));
           return { $: "fork", vs, calls: b.calls.map((c) => ({ ...c, xs: c.xs.map((a) => at(env, a)) })), k: go(b.k, inner, facts, ret) };
         }
+        case "lets": {
+          const e = rename(env, facts, b.e) as Call;
+          return binds(b.vs, e, env, facts, (env, facts) => go(b.k, env, facts, ret));
+        }
         case "if": {
           const s = at(env, { $: "var", v: b.s });
           const known = s.$ === "word" ? s : facts.get(s.v);
@@ -104,7 +116,11 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
             inner.set(v, { $: "var", v: w });
             return w;
           };
-          if (t.$ === "ctor") t.binds = t.binds.map(named);
+          if (t.$ === "ctor") {
+            const fields = b.no ? null : records.get(s.v)?.fields;
+            t.binds = t.binds.map(named);
+            t.binds.forEach((v, i) => learn(v, fields?.[i]));
+          }
           else if (t.$ === "succ") t.pred = named(t.pred);
           else if (t.$ === "bits") [t.low, t.rest] = [named(t.low), named(t.rest)];
           else if (t.$ === "leaf") t.value = named(t.value);
@@ -122,12 +138,22 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
       }
       if (e.$ === "op" && READS.has(e.op)) {
         const w = next++;
+        learn(w, records.get(v)?.fields[1]);
         const read: Rhs = { $: "borrow", op: "array_read", xs: e.xs };
         return { $: "let", v: w, e: read, k: bind(v, { $: "node", tag: TUPLE, xs: [e.xs[0], { $: "var", v: w }] }, env, facts, k) };
       }
       const w = fresh(v);
       const rest = k(new Map(env).set(v, { $: "var", v: w }), e.$ === "node" || e.$ === "clo" ? new Map(facts).set(w, e) : facts);
       return { $: "let", v: w, e, k: rest };
+    };
+
+    const binds = (vs: Local[], e: Rhs, env: Env, facts: Facts, k: (env: Env, facts: Facts) => Body<"raw">): Body<"raw"> => {
+      if (e.$ === "many") return k(new Map([...env, ...vs.map((v, i) => [v, e.xs[i]] as const)]), facts);
+      if (e.$ !== "call") throw new Error(`${e.$} answers one value where many are bound`);
+      const c = copied(e.f, false);
+      if (c) return go(c.body, params(c, e.xs), facts, (r, facts) => binds(vs, r, env, facts, k));
+      const ws = vs.map(fresh);
+      return { $: "lets", vs: ws, e, k: k(new Map([...env, ...vs.map((v, i) => [v, { $: "var", v: ws[i] }] as const)]), facts) };
     };
 
     const params = (c: Def<"raw">, xs: Atom[]): Env => new Map(c.params.map((v, i) => [v, xs[i]]));
@@ -138,7 +164,7 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
   }
 
   p.defs.forEach((d) => optimized(d.id));
-  return reachable({ ...p, words, defs: p.defs.map((d) => done.get(d.id)!) });
+  return reachable({ ...p, words, records, defs: p.defs.map((d) => done.get(d.id)!) });
 }
 
 /** The fields if the test holds, null if it fails, undefined if only running can tell. */
@@ -162,6 +188,7 @@ function taken(t: Extract<Body<"raw">, { $: "if" }>["t"], k: Known): Atom[] | nu
 function place(v: Local, e: Rhs, k: Body<"raw">): Body<"raw"> {
   const uses = (xs: Atom[]) => xs.some((a) => a.$ === "var" && a.v === v);
   if (k.$ === "let" && !uses(rhs_atoms(k.e))) return { ...k, k: place(v, e, k.k) };
+  if (k.$ === "lets" && !uses(k.e.xs)) return { ...k, k: place(v, e, k.k) };
   if (k.$ === "fork" && !k.calls.some((c) => uses(c.xs))) return { ...k, k: place(v, e, k.k) };
   if (k.$ === "if" && k.s !== v) {
     const branch = (b: Body<"raw">) => free(b).has(v) ? place(v, e, b) : b;
@@ -182,6 +209,11 @@ function prune(b: Body<"raw">): Body<"raw"> {
         if (builds && !used.has(b.v)) return k;
         use(rhs_atoms(b.e));
         return builds ? place(b.v, b.e, k) : { ...b, k };
+      }
+      case "lets": {
+        const k = go(b.k);
+        use(b.e.xs);
+        return { ...b, k };
       }
       case "fork": {
         const k = go(b.k);
@@ -206,9 +238,9 @@ function prune(b: Body<"raw">): Body<"raw"> {
   return go(b);
 }
 
-function walk(b: Body<"raw">, f: (b: Body<"raw">) => void): void {
+export function walk(b: Body<"raw">, f: (b: Body<"raw">) => void): void {
   f(b);
-  if (b.$ === "let" || b.$ === "fork") walk(b.k, f);
+  if ("k" in b) walk(b.k, f);
   if (b.$ === "if") {
     walk(b.yes, f);
     if (b.no) walk(b.no, f);
@@ -221,13 +253,14 @@ function size(b: Body<"raw">): number {
   return n;
 }
 
-const straight = (b: Body<"raw">): boolean => b.$ === "ret" || ((b.$ === "let" || b.$ === "fork") && straight(b.k));
+const straight = (b: Body<"raw">): boolean =>
+  b.$ === "ret" || ("k" in b && straight(b.k)) || (b.$ === "if" && !b.no && straight(b.yes));
 
-function binders(b: Body<"raw">): Local[] {
+export function binders(b: Body<"raw">): Local[] {
   const out: Local[] = [];
   walk(b, (x) => {
     if (x.$ === "let") out.push(x.v);
-    if (x.$ === "fork") out.push(...x.vs);
+    if (x.$ === "fork" || x.$ === "lets") out.push(...x.vs);
     if (x.$ === "if") out.push(...test_binds(x.t));
   });
   return out;
@@ -240,7 +273,7 @@ function each_call(b: Body<"raw">, f: (id: DefId) => void): void {
     if (e.$ === "clo") f(e.code);
   };
   walk(b, (x) => {
-    if (x.$ === "let" || x.$ === "ret") rhs(x.e);
+    if (x.$ === "let" || x.$ === "lets" || x.$ === "ret") rhs(x.e);
     if (x.$ === "fork") x.calls.forEach(rhs);
   });
 }

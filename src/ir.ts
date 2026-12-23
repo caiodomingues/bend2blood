@@ -14,9 +14,15 @@ export type Rhs =
   | { $: "array"; xs: Atom[] }
   | { $: "clo"; code: DefId; xs: Atom[] }
   | { $: "call"; f: DefId; xs: Atom[] }
-  | { $: "apply"; xs: [Atom, Atom] };
+  | { $: "apply"; xs: [Atom, Atom] }
+  /** The fields of a record that a def answers without building it. Only after ret. */
+  | { $: "many"; xs: Atom[] };
 
 export type Call = Extract<Rhs, { $: "call" }>;
+
+/** What a type says of its values: a word, or a node of the only constructor there is. */
+export type Shape = "word" | Rec;
+export type Rec = { tag: number; fields: (Shape | null)[] };
 
 export type Test =
   /** `binds` holds the fields kept at run time; none means an immediate. */
@@ -38,6 +44,8 @@ export type Body<P extends Phase> =
     & (P extends "owned" ? { reuse: boolean } : {}))
   /** Calls that may run at the same time. Each goes to a def in codes. */
   | { $: "fork"; vs: Local[]; calls: Call[]; k: Body<P> }
+  /** A call of a def that answers many. */
+  | { $: "lets"; vs: Local[]; e: Call; k: Body<P> }
   | { $: "ret"; e: Rhs }
   /** A tail call of the def to itself. */
   | { $: "again"; xs: Atom[] }
@@ -46,7 +54,15 @@ export type Body<P extends Phase> =
     ? { $: "keep"; v: Local; n: number; k: Body<P> } | { $: "sink"; v: Local; k: Body<P> }
     : never);
 
-export type Def<P extends Phase> = { id: DefId; params: Local[]; body: Body<P> };
+export type Def<P extends Phase> = {
+  id: DefId;
+  params: Local[];
+  body: Body<P>;
+  /** The record it answers with, if its type is one. */
+  record: Rec | null;
+  /** How many fields it answers instead of one value. */
+  many: number | null;
+};
 
 export type Effect = { name: string; tag: number; args: number };
 
@@ -56,6 +72,7 @@ export type Program<P extends Phase> = {
   codes: DefId[];
   /** Locals that never hold a node, so reference counting can ignore them. */
   words: ReadonlySet<Local>;
+  records: ReadonlyMap<Local, Rec>;
   effects: Effect[];
   entry:
     | { $: "io"; main: DefId; emit: DefId }
@@ -89,6 +106,10 @@ export function free(b: Body<"raw">): ReadonlySet<Local> {
     free(b.k).forEach((v) => out.add(v));
     out.delete(b.v);
     use(rhs_atoms(b.e));
+  } else if (b.$ === "lets") {
+    free(b.k).forEach((v) => out.add(v));
+    b.vs.forEach((v) => out.delete(v));
+    use(b.e.xs);
   } else if (b.$ === "fork") {
     free(b.k).forEach((v) => out.add(v));
     b.vs.forEach((v) => out.delete(v));

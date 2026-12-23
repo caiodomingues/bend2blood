@@ -37,6 +37,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     ], name];
     switch (e.$) {
       case "atom": return [[], atom(e.a)];
+      case "many": return [[], tuple(e.xs.map(atom))];
       case "borrow":
       case "op": return [[], rt.uses_heap(e.op) ? `rt.${e.op}(m, mut l${args(e.xs)})` : `rt.${e.op}(${e.xs.map(atom).join(", ")})`];
       case "text": return [[], `rt.text(m, mut l, ${quote(e.s)})`];
@@ -72,6 +73,12 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           const [pre, x] = rhs(b.e, `v${b.v}`);
           out.push(...pre);
           if (pre.length === 0) out.push(...deeper(d, b.e, `let v${b.v}: u64 = ${x}`));
+          b = b.k;
+          continue;
+        }
+        case "lets": {
+          const vs = b.vs.map((v) => `v${v}`);
+          out.push(...deeper(d, b.e, `let ${tuple(vs)}${vs.length === 1 ? ": u64" : ""} = ${rhs(b.e, "")[1]}`));
           b = b.k;
           continue;
         }
@@ -173,7 +180,9 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const lines: string[] = [];
     if (rec.has(d.id) && d.params.length > 0 && code.has(d.id)) {
       const xs = d.params.map((v): Atom => ({ $: "var", v }));
-      lines.push("if rt.too_deep(l) {", ...closure({ $: "call", f: d.id, xs }, "f"), `return rt.hand_over(m, mut l, f, ${atom(xs.at(-1)!)})`, "}");
+      const over = `rt.hand_over(m, mut l, f, ${atom(xs.at(-1)!)})`;
+      lines.push("if rt.too_deep(l) {", ...closure({ $: "call", f: d.id, xs }, "f"), 
+        ...(d.many === null ? [`return ${over}`] : [`let r: u64 = ${over}`, ...unpacked("r", d.many), `return ${tuple(names(d.many))}`]), "}");
     }
     block(d.id, d.body, lines);
     const loops = lines.some((s) => s.startsWith("continue("));
@@ -181,7 +190,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const inner = lines.join("\n");
     return [
       `// ${d.id}`,
-      `fn ${fns.get(d.id)}(m: rt.Mem, mut l: rt.Lane${params}) -> u64 needs { rt.Sys } {`,
+      `fn ${fns.get(d.id)}(m: rt.Mem, mut l: rt.Lane${params}) -> ${tuple(Array(d.many ?? 1).fill("u64"))} needs { rt.Sys } {`,
       loops ? `loop (${d.params.map((v) => `v${v}: u64 = p${v}`).join(", ")}) {\n${inner}\n}` : inner,
       "}",
     ].join("\n");
@@ -192,13 +201,15 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const groups: string[] = [];
     for (let at = 0; at < codes.length; at += DISPATCH) {
       const arms = codes.slice(at, at + DISPATCH).map((id, i) => {
-        const caps = p.defs.find((d) => d.id === id)!.params.length - 1;
+        const d = p.defs.find((d) => d.id === id)!;
+        const caps = d.params.length - 1;
         const cs = [...Array(caps).keys()];
         const call = `${fns.get(id)}(m, mut l${cs.map((c) => `, c${c}`).join("")}, x)`;
-        return caps === 0 ? `${at + i} => ${call}` : [
+        return caps === 0 && d.many === null ? `${at + i} => ${call}` : [
           `${at + i} => {`,
           ...cs.map((c) => `let c${c}: u64 = rt.field(m, f, ${c})`),
-          `rt.unpack(m, mut l, f, ${caps})`, call, "}",
+          ...(caps === 0 ? [] : [`rt.unpack(m, mut l, f, ${caps})`]),
+          ...(d.many === null ? [call] : boxed(call, d.many)), "}",
         ].join("\n");
       });
       groups.push(`fn apply${groups.length}(m: rt.Mem, mut l: rt.Lane, k: u64, f: u64, x: u64) -> u64 needs { rt.Sys } {\nmatch k {\n${arms.join("\n")}\n_ => rt.absurd()\n}\n}`);
@@ -324,6 +335,21 @@ provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DE
   return files;
 }
 
+const tuple = (xs: string[]) => xs.length === 1 ? xs[0] : `(${xs.join(", ")})`;
+const names = (n: number) => [...Array(n).keys()].map((i) => `r${i}`);
+
+/** Closures and jobs carry one value, so an answer of many goes through a node. */
+const boxed = (call: string, n: number) => [
+  `let ${tuple(names(n))}${n === 1 ? ": u64" : ""} = ${call}`,
+  `let r: u64 = rt.alloc(m, mut l, 0, ${n})`,
+  ...names(n).map((x, i) => `rt.put(m, r, ${i}, ${x})`),
+  "r",
+];
+const unpacked = (r: string, n: number) => [
+  ...names(n).map((x, i) => `let ${x}: u64 = rt.field(m, ${r}, ${i})`),
+  `rt.unpack(m, mut l, ${r}, ${n})`,
+];
+
 function quote(s: string): string {
   const out = [...s].map((c) => {
     const u = c.codePointAt(0)!;
@@ -410,7 +436,7 @@ function recursive(p: Program<"owned">): Set<DefId> {
     const to = new Set<DefId>();
     calls.set(d.id, to);
     visit(d.body, (b) => {
-      const es = b.$ === "let" || b.$ === "ret" ? [b.e] : b.$ === "fork" ? b.calls : [];
+      const es = b.$ === "let" || b.$ === "lets" || b.$ === "ret" ? [b.e] : b.$ === "fork" ? b.calls : [];
       for (const e of es) if (e.$ === "call") to.add(e.f); else if (e.$ === "apply") to.add(APPLY);
     });
   }

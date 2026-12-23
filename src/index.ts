@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Rejected, Unsupported, load, lower } from "./core.ts";
 import { own } from "./own.ts";
-import { optimize } from "./opt.ts";
+import { flatten } from "./flat.ts";
 import { print } from "./print.ts";
 import { runtime_read } from "./rt.ts";
 import { split } from "./split.ts";
@@ -23,7 +23,7 @@ export type Compiled = { ok: true; files: ReadonlyMap<string, string> } | { ok: 
 export async function compile(file: string, opts: Options = {}): Promise<Compiled> {
   try {
     const rt = runtime_read();
-    const program = own(split(optimize(lower(await load(file), rt))));
+    const program = own(split(flatten(lower(await load(file), rt))));
     return { ok: true, files: print(program, rt, { package: "app", debug: opts.debug ?? false }) };
   } catch (e) {
     if (e instanceof Rejected) return { ok: false, error: { kind: "rejected", message: e.message } };
