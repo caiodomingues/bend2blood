@@ -3,7 +3,7 @@ export type DefId = string;
 
 export type Atom = { $: "var"; v: Local } | { $: "word"; n: bigint };
 
-/** Every rhs but borrow consumes the variables it names, once per mention. */
+/** Every rhs consumes the variables it names, once per mention. A borrow leaves its first one. */
 export type Rhs =
   | { $: "atom"; a: Atom }
   | { $: "op"; op: string; xs: Atom[] }

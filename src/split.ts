@@ -1,11 +1,22 @@
-import { type Atom, type Body, type Def, type Program, free, test_binds } from "./ir.ts";
+import { type Atom, type Body, type Def, type Program, free, rhs_atoms, test_binds } from "./ir.ts";
 
 /** Blood's resolver refuses 192 nested levels, and a binding can take two. */
 const MAX_DEPTH = 64;
+/** Lets in a row share their levels, but only about 500 of them. */
+const LET_IN_A_ROW = 1 / 6;
 
 /** Moves the rest of a long body into a def of its own. */
 export function split(p: Program<"raw">): Program<"raw"> {
   const defs: Def<"raw">[] = [];
+
+  /** True if b prints as one let, without a keep or a sink next to it. */
+  const plain = (b: Extract<Body<"raw">, { $: "let" }>): boolean => {
+    if (b.e.$ === "node" || b.e.$ === "array" || b.e.$ === "clo" || b.e.$ === "text") return false;
+    const later = free(b.k);
+    const nodes = rhs_atoms(b.e).flatMap((a) => a.$ === "var" && !p.words.has(a.v) ? [a.v] : []);
+    return (p.words.has(b.v) || later.has(b.v)) && new Set(nodes).size === nodes.length
+      && nodes.every((v, i) => later.has(v) === (b.e.$ === "borrow" && i === 0));
+  };
 
   function split_def(d: Def<"raw">): void {
     let parts = 0;
@@ -17,7 +28,7 @@ export function split(p: Program<"raw">): Program<"raw"> {
         split_def({ ...d, id, params, body: calls_back(b, d.id) });
         return { $: "ret", e: { $: "call", f: id, xs: params.map((v): Atom => ({ $: "var", v })) } };
       }
-      if (b.$ === "let") return { ...b, k: go(b.k, depth + 1) };
+      if (b.$ === "let") return { ...b, k: go(b.k, depth + (plain(b) ? LET_IN_A_ROW : 1)) };
       if (b.$ === "lets") return { ...b, k: go(b.k, depth + b.vs.length) };
       if (b.$ === "fork") return { ...b, k: go(b.k, depth + 2 * b.vs.length) };
       const inner = depth + 1 + test_binds(b.t).length;

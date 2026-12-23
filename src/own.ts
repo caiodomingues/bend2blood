@@ -30,7 +30,7 @@ export function own(p: Program<"raw">): Program<"owned"> {
   const step = (b: Body<"raw">, live: Set<Local>): Body<"owned"> => {
     switch (b.$) {
       case "let": {
-        const xs = b.e.$ === "borrow" ? [] : rhs_atoms(b.e);
+        const xs = b.e.$ === "borrow" ? b.e.xs.slice(1) : rhs_atoms(b.e);
         const later = free(b.k);
         const next = new Set([...live].filter((v) => later.has(v) || !xs.some((a) => a.$ === "var" && a.v === v)));
         if (!p.words.has(b.v)) next.add(b.v);

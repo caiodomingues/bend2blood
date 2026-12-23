@@ -39,6 +39,7 @@ pub fn array_new(m: Mem, mut l: Lane, depth: u64, v: u64) -> u64 needs { Sys } {
     a
 }
 
+pub fn array_length(m: Mem, mut _l: Lane, a: u64) -> u64 { cells(m, a) & LOW }
 // bend Array.size 2f57cb79
 pub fn array_size(m: Mem, mut l: Lane, a: u64) -> u64 needs { Sys } { pair(m, mut l, a, cells(m, a) & LOW) }
 
@@ -54,6 +55,9 @@ pub fn array_get(m: Mem, mut l: Lane, a: u64, i: u64) -> u64 needs { Sys } {
     let v: u64 = array_read(m, mut l, a, i)
     pair(m, mut l, a, v)
 }
+
+/// Stores v and answers the old value. Borrows the array.
+@inline pub fn array_exchange(m: Mem, mut _l: Lane, a: u64, i: u64, v: u64) -> u64 { exchange(m, a, i, v) }
 
 // bend Array.swap b588feb4
 pub fn array_swap(m: Mem, mut l: Lane, a: u64, i: u64, v: u64) -> u64 needs { Sys } {

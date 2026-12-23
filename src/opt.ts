@@ -7,8 +7,11 @@ const LARGE = 400;
 
 /** Tag of Base's Tuple, which array reads answer with. */
 const TUPLE = 0;
-/** Reads that answer (array, value). The borrowing read answers only the value. */
-export const READS = new Set(["array_get", "array_get_unchecked"]);
+/** Operations that answer (array, value), and versions that borrow the array and answer only the value. */
+export const READS: ReadonlyMap<string, string> = new Map([
+  ["array_get", "array_read"], ["array_get_unchecked", "array_read"],
+  ["array_swap", "array_exchange"], ["array_size", "array_length"],
+]);
 
 /** What is known of a local: how it was built, or its value. */
 type Known = Extract<Rhs, { $: "node" | "clo" }> | { $: "word"; n: bigint };
@@ -136,10 +139,11 @@ export function optimize(p: Program<"raw">): Program<"raw"> {
         const c = copied(e.f, false);
         if (c) return go(c.body, params(c, e.xs), facts, (r, facts) => bind(v, r, env, facts, k));
       }
-      if (e.$ === "op" && READS.has(e.op)) {
+      const read_op = e.$ === "op" ? READS.get(e.op) : undefined;
+      if (e.$ === "op" && read_op) {
         const w = next++;
         learn(w, records.get(v)?.fields[1]);
-        const read: Rhs = { $: "borrow", op: "array_read", xs: e.xs };
+        const read: Rhs = { $: "borrow", op: read_op, xs: e.xs };
         return { $: "let", v: w, e: read, k: bind(v, { $: "node", tag: TUPLE, xs: [e.xs[0], { $: "var", v: w }] }, env, facts, k) };
       }
       const w = fresh(v);
