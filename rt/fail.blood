@@ -30,7 +30,6 @@ pub shareable extern service Sys {
     fn trunc(x: f64) -> f64 = "trunc";
     fn pow(x: f64, y: f64) -> f64 = "pow";
     fn atan2(x: f64, y: f64) -> f64 = "atan2";
-    fn fmod(x: f64, y: f64) -> f64 = "fmod";
 }
 
 /// Ends the program with Bend's message format and status.
