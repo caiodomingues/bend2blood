@@ -37,8 +37,8 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
   const let_v = (v: Local, x: string, from: Held = "u64") => `let v${v}: ${kind(v)} = ${held(x, from, kind(v))}`;
   const binding = (d: Def<"owned">) => d.params.map((v) => `v${v}: ${kind(v)} = p${v}`).join(", ");
 
-  /** The parameters of the def being printed. */
-  let self: Local[] = [];
+  /** The def being printed. */
+  let self: Def<"owned">;
   /** Whether the function being printed reads the heap through w. */
   let views = false;
   /**
@@ -74,14 +74,16 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
         const id = code.get(e.code)!;
         return e.xs.length === 0 ? [[], `${id}u64`] : node(id, e.xs);
       }
-      case "call": return [[], called(e.f, params_of(e.f, e.xs), "rt.deeper(d)")];
-      case "apply": return [[], `apply(m, mut l${forks ? ", rt.deeper(d)" : ""}${args(e.xs)})`];
+      case "call": return [[], called(e.f, params_of(e.f, e.xs), deeper())];
+      case "apply": return [[], `apply(m, mut l${forks ? `, ${deeper()}` : ""}${args(e.xs)})`];
     }
   }
 
   /** The type of the expression that rhs makes. */
   const answers = (e: Rhs): Held =>
     e.$ === "op" || e.$ === "borrow" ? rt.types(e.op).ret : e.$ === "atom" && e.a.$ === "var" ? kind(e.a.v) : "u64";
+
+  const deeper = () => `rt.deeper(d, ${calls.weights.get(self.id)})`;
 
   /** levels: how many calls may still nest. */
   const called = (f: DefId, args: string, levels: string) =>
@@ -133,10 +135,10 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
           return;
         }
         case "again":
-          out.push(`continue(${b.xs.map((a, i) => atom(a, kind(self[i]))).join(", ")})`);
+          out.push(`continue(${b.xs.map((a, i) => atom(a, kind(self.params[i]))).join(", ")})`);
           return;
         case "absurd":
-          out.push("return rt.absurd()");
+          out.push(`return ${tuple(["rt.absurd()", ...Array<string>((self.many ?? 1) - 1).fill("0u64")])}`);
           return;
         case "if": {
           // Blood's parser limits how deep blocks can nest, so the deeper
@@ -175,7 +177,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     }
     out.push(`v${vs[0]} = ${go(calls[0])}`);
     for (const { c, v } of rest.reverse()) {
-      out.push(`v${v} = if j${v} == 0 { ${go(c)} } else { join(m, mut l, rt.deeper(d), j${v}) }`);
+      out.push(`v${v} = if j${v} == 0 { ${go(c)} } else { join(m, mut l, ${deeper()}, j${v}) }`);
     }
     plain = true;
     out.push("} else {", ...vs.map((v, i) => `v${v} = ${go(calls[i])}`), "}");
@@ -224,6 +226,7 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
 
   /** The functions of a def. */
   function fn(d: Def<"owned">): string {
+    self = d;
     const out = [...(checks.has(d.id) ? [handed_over(d)] : []), ...entered(d)];
     if (forking.has(d.id)) {
       plain = true;
@@ -279,7 +282,6 @@ export function print(p: Program<"owned">, rt: Runtime, opts: PrintOptions): Map
     const deep = checks.has(d.id) ? [`if rt.too_deep(d) { return ${fns.get(d.id)}_deep(m, mut l, d${d.params.map((v) => `, ${p}${v}`).join("")}) }`] : [];
     return func(attr, name, d, p, deep, () => {
       const lines: string[] = [];
-      self = d.params;
       block(b, lines);
       return loops ? [`loop (${binding(d)}) {`, ...lines, "}"] : lines;
     });

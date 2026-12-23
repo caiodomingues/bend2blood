@@ -11,7 +11,7 @@ Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
 | Optimize | `src/opt.ts` | Copies small defs into their callers, then drops matches on constructors built nearby and the constructors themselves. An array read then needs no pair. |
 | Flatten | `src/flat.ts` | Passes records between defs as separate fields, in parameters and in answers, guided by the types that lowering kept. A loop that carries a pair then allocates nothing. |
 | Join | `src/join.ts` | Moves work on words that both branches of a test do in front of the test. If the rest then differs only in a few words, the test picks those and one copy of the rest remains. |
-| Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. |
+| Split | `src/split.ts` | Cuts long chains of tests into several functions, because Blood limits how deep a body can go. A part of a loop does not call the loop. It answers what the next turn starts with, so a turn takes no stack. |
 | Lend | `src/lend.ts` | Finds parameters that a def only reads and that some caller still needs. The caller keeps its reference, so walking a shared tree counts nothing. |
 | Own | `src/own.ts` | Makes every path consume each value exactly once, with explicit `keep` and `sink`. |
 | Reuse | `src/reuse.ts` | Builds new nodes in the memory of nodes that a match just took apart. Off in debug builds. |
@@ -46,7 +46,7 @@ A parallel let with at least two calls becomes a fork. `rt/fork.blood` offers on
 
 A thread offers at most 8 calls at once. Those are its outermost forks, so the stolen work is large and the many small forks below cost little. Defs that lead to a fork also exist in a second copy without forks, which runs once a thread has no offers left.
 
-Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads created through FFI share the heap. A parameter counts how many calls may still nest. A call that gets too deep on a worker goes to the main thread, which has the large stack. Programs that recurse deeply on every side of a fork therefore gain little from more threads.
+Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads created through FFI share the heap. A parameter counts how many calls may still nest, and a call from a def with many locals counts as several. A call that gets too deep on a worker goes to the main thread, which has the large stack. Programs that recurse deeply on every side of a fork therefore gain little from more threads.
 
 ## Deep recursion
 
@@ -71,6 +71,9 @@ The exception is opening a FIFO, which blocks until the other end opens. A threa
 ## Limits
 
 - Bend's proofs hold for the Bend program. This compiler and its runtime are not verified, so the guarantee does not extend to the binary.
+- Tail calls between different defs are jumps only when LLVM makes them so. Defs with very different numbers of parameters that call each other for millions of steps can run out of stack.
+- After `Array.fork`, a plain read or write that races with a write to the same cell is undefined when cells hold nodes. Bend has atomics for `U32` and `F32` cells only.
+- A node can have at most 2^24-1 references. Bend does not count those to constants, so `Array.new` with a constant node works there at depth 24 and stops here.
 - Out of scope: GPU execution (`!` runs on the CPU), windows, audio, the Windows system, and user effects written in C or JavaScript.
 
 ## Alternatives considered

@@ -12,7 +12,7 @@ const MAX_THREADS: u64 = 64
 // such calls whenever it waits, and it waits for every job before it ends.
 const WORKER_DEPTH: u64 = 8000
 const NO_LIMIT: u64 = 4611686018427387904
-/// How many calls may still nest is a parameter of the calls that count. It
+/// How many calls may still nest, where one that holds much counts as several, is a parameter of the calls that count. It
 /// wraps below 0, so then it is at least this.
 const BELOW_ZERO: u64 = 9223372036854775808
 
@@ -46,7 +46,7 @@ pub fn open_thread(m: Mem, id: u64) -> Lane {
 
 @inline(always) pub fn can_fork(l: Lane) -> bool { l.forks < l.max_forks }
 @inline(always) pub fn levels(l: Lane) -> u64 { l.levels }
-@inline(always) pub fn deeper(d: u64) -> u64 { d.wrapping_sub(1) }
+@inline(always) pub fn deeper(d: u64, weight: u64) -> u64 { d.wrapping_sub(weight) }
 @inline(always) pub fn too_deep(d: u64) -> bool { d >= BELOW_ZERO }
 
 priv fn new_job(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {

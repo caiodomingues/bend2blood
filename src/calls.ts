@@ -1,4 +1,4 @@
-import type { Body, Def, DefId, Local, Program, Rhs } from "./ir.ts";
+import { type Body, type Def, type DefId, type Local, type Program, type Rhs, test_binds } from "./ir.ts";
 
 type Owned = Body<"owned">;
 type If = Extract<Owned, { $: "if" }>;
@@ -34,6 +34,8 @@ export type Calls = {
   branches: ReadonlySet<DefId>;
   /** Defs to copy into their callers. */
   inlined: ReadonlySet<DefId>;
+  /** How many levels of the stack limit a call from each def costs. */
+  weights: ReadonlyMap<DefId, number>;
 };
 
 export function call_graph(p: Program<"owned">): Calls {
@@ -66,10 +68,12 @@ export function call_graph(p: Program<"owned">): Calls {
   const all = new Map(p.defs.map((d) => [d.id, reach(d.id, true)]));
   const cyclic = pick((d) => all.get(d)!.has(d));
   const deep = (k: DefId) => k === APPLY || cyclic.has(k) || forks.has(k);
+  const copied = inlined(p, cyclic);
   return {
     cyclic,
     branches,
-    inlined: inlined(p, cyclic),
+    inlined: copied,
+    weights: weights(p, copied),
     checks: heads(p, to),
     depths: pick((d) => deep(d) || some(all.get(d)!, deep)),
     forking: pick((d) => forks.has(d) || some(reach(d, false), (k) => forks.has(k))),
@@ -148,6 +152,33 @@ function inlined(p: Program<"owned">, cyclic: ReadonlySet<DefId>): Set<DefId> {
   };
   p.defs.forEach((d) => cyclic.has(d.id) || size(d.id));
   return out;
+}
+
+/**
+ * Locals that fit in one level, with those of the defs copied into a def. An
+ * estimate: a level is about 1 KiB of stack and a local at most 8 bytes, but
+ * LLVM also saves values of its own.
+ */
+const LEVEL = 64;
+
+function weights(p: Program<"owned">, copied: ReadonlySet<DefId>): Map<DefId, number> {
+  const defs = new Map(p.defs.map((d) => [d.id, d]));
+  const sizes = new Map<DefId, number>();
+  const size = (id: DefId): number => {
+    const hit = sizes.get(id);
+    if (hit !== undefined) return hit;
+    const d = defs.get(id)!;
+    let n = d.params.length;
+    visit(d.body, (b) => {
+      if (b.$ === "let") n += 1;
+      if (b.$ === "lets" || b.$ === "fork") n += b.vs.length;
+      if (b.$ === "if") n += test_binds(b.t).length;
+      for (const e of rhs_of(b)) if (e.$ === "call" && copied.has(e.f)) n += size(e.f);
+    });
+    sizes.set(id, n);
+    return n;
+  };
+  return new Map(p.defs.map((d) => [d.id, 1 + Math.floor(size(d.id) / LEVEL)]));
 }
 
 const rhs_of = (b: Owned): Rhs[] =>

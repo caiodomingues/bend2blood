@@ -1,4 +1,5 @@
-import { type Atom, type Body, type Def, type Program, free, rhs_atoms, test_binds } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type Local, type Program, free, rhs_atoms, test_binds } from "./ir.ts";
+import { repeats } from "./flat.ts";
 
 /** Blood's resolver refuses 192 nested levels, and a binding can take two. */
 const MAX_DEPTH = 64;
@@ -20,13 +21,30 @@ export function split(p: Program<"raw">): Program<"raw"> {
 
   function split_def(d: Def<"raw">): void {
     let parts = 0;
+    const width = 1 + Math.max(d.params.length, d.many ?? 1);
+    // a part of a loop gives back this many values, and each takes a level
+    const limit = repeats(d.body) ? MAX_DEPTH - width : MAX_DEPTH;
     const go = (b: Body<"raw">, depth: number): Body<"raw"> => {
       if (b.$ !== "let" && b.$ !== "lets" && b.$ !== "fork" && b.$ !== "if") return b;
-      if (depth >= MAX_DEPTH) {
+      if (depth >= limit) {
         const id = `${d.id} part ${++parts}`;
         const params = [...free(b)];
-        split_def({ ...d, id, params, body: calls_back(b, d.id) });
-        return { $: "ret", e: { $: "call", f: id, xs: params.map((v): Atom => ({ $: "var", v })) } };
+        const e: Call = { $: "call", f: id, xs: params.map(at) };
+        if (!repeats(b)) {
+          split_def({ ...d, id, params, body: b });
+          return { $: "ret", e };
+        }
+        split_def({ ...d, id, params, body: one_turn(b, d.many, width), record: null, many: width });
+        const more = p.locals.fresh("word");
+        const vs = Array.from({ length: width - 1 }, () => p.locals.fresh());
+        return {
+          $: "lets", vs: [more, ...vs], e,
+          k: {
+            $: "if", s: more, t: { $: "ctor", tag: 1, binds: [] },
+            yes: { $: "again", xs: vs.slice(0, d.params.length).map(at) },
+            no: { $: "ret", e: d.many === null ? { $: "atom", a: at(vs[0]) } : { $: "many", xs: vs.slice(0, d.many).map(at) } },
+          },
+        };
       }
       if (b.$ === "let") return { ...b, k: go(b.k, depth + (plain(b) ? LET_IN_A_ROW : 1)) };
       if (b.$ === "lets") return { ...b, k: go(b.k, depth + b.vs.length) };
@@ -37,18 +55,43 @@ export function split(p: Program<"raw">): Program<"raw"> {
     defs.push({ ...d, body: go(d.body, 0) });
   }
 
+  /**
+   * The body of a loop's part. It answers 1 and what the next turn starts with,
+   * or 0 and the answer of the loop. If it called the loop instead, each turn
+   * could take stack: LLVM makes such a call a jump only if the arguments of
+   * both functions take the same room.
+   */
+  function one_turn(b: Body<"raw">, many: number | null, width: number): Body<"raw"> {
+    const answer = (more: bigint, xs: Atom[]): Body<"raw"> => {
+      const pad = Array<Atom>(width - 1 - xs.length).fill({ $: "word", n: 0n });
+      return { $: "ret", e: { $: "many", xs: [{ $: "word", n: more }, ...xs, ...pad] } };
+    };
+    const go = (b: Body<"raw">): Body<"raw"> => {
+      switch (b.$) {
+        case "let":
+        case "lets":
+        case "fork": return { ...b, k: go(b.k) };
+        case "if": return { ...b, yes: go(b.yes), no: b.no && go(b.no) };
+        case "again": return answer(1n, b.xs);
+        case "absurd": return b;
+        case "ret": {
+          if (b.e.$ === "atom") return answer(0n, [b.e.a]);
+          if (b.e.$ === "many") return answer(0n, b.e.xs);
+          if (many === null) {
+            const v = p.locals.fresh();
+            return { $: "let", v, e: b.e, k: answer(0n, [at(v)]) };
+          }
+          if (b.e.$ !== "call") throw new Error(`a ${b.e.$} cannot answer many values`);
+          const vs = Array.from({ length: many }, () => p.locals.fresh());
+          return { $: "lets", vs, e: b.e, k: answer(0n, vs.map(at)) };
+        }
+      }
+    };
+    return go(b);
+  }
+
   p.defs.forEach(split_def);
   return { ...p, defs };
 }
 
-/** Outside its own def, a tail call to it is an ordinary call. */
-function calls_back(b: Body<"raw">, f: string): Body<"raw"> {
-  switch (b.$) {
-    case "let":
-    case "lets":
-    case "fork": return { ...b, k: calls_back(b.k, f) };
-    case "if": return { ...b, yes: calls_back(b.yes, f), no: b.no && calls_back(b.no, f) };
-    case "again": return { $: "ret", e: { $: "call", f, xs: b.xs } };
-    default: return b;
-  }
-}
+const at = (v: Local): Atom => ({ $: "var", v });

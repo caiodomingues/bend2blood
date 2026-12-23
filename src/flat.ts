@@ -37,7 +37,7 @@ function scan(b: Raw, nodes: Nodes, f: (b: Raw, nodes: Nodes) => void): void {
   }
 }
 
-function repeats(b: Raw): boolean {
+export function repeats(b: Raw): boolean {
   let found = false;
   walk(b, (x) => found ||= x.$ === "again");
   return found;
