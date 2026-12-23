@@ -29,7 +29,17 @@ This makes dependent types and polymorphism a non-issue, since nothing at run ti
 
 `rt/heap.blood` is one heap of relaxed atomics, shared by all tasks, without `unsafe`. Each node counts its references. A match on the last reference frees the node at once.
 
-With `--debug`, freed memory is never reused, so any use after free stops the program, and a program that leaves nodes behind exits with status 70. The conformance tests always run in this mode.
+With `--debug`, freed memory is never reused, so any use after free stops the program, and a program that leaves nodes behind exits with status 70. The conformance tests run in this mode by default. `--release` tests normal builds, the only ones that reuse memory.
+
+Each thread keeps its own free lists and its own stock of freed nodes. It gives nodes to the shared depot only when it has plenty, because memory that moves between cores is slow.
+
+## Parallel lets
+
+A parallel let with at least two calls becomes a fork. `rt/fork.blood` offers one side as a job, runs the other, then takes the job back or waits for the thread that took it. A waiting thread runs other jobs meanwhile.
+
+A thread offers at most 8 calls at once. Those are its outermost forks, so the stolen work is large and the many small forks below cost almost nothing.
+
+Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads created through FFI share the heap. A call that gets too deep on a worker goes to the main thread, which has the large stack. Programs that recurse deeply on every side of a fork therefore gain little from more threads.
 
 ## Deep recursion
 
@@ -41,7 +51,7 @@ Bend programs recurse as deep as their data. They run on a thread with 4 GiB of 
 
 ## Tests
 
-`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
+`bun run conform` compiles Bend's own test programs, runs them and compares the output with the expected lines in each file. The programs in `test/programs` cover forks, and run with 1, 2 and 8 threads. `test/known.tsv` lists the programs that do not work yet and why. A new failure is an error, and so is a listed program that starts to pass.
 
 ## Limits
 

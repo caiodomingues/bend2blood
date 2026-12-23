@@ -36,6 +36,13 @@ export function own(p: Program<"raw">): Program<"owned"> {
         if (!p.words.has(b.v)) next.add(b.v);
         return keeps(xs, later, { $: "let", v: b.v, e: b.e, k: go(b.k, next) });
       }
+      case "fork": {
+        const xs = b.calls.flatMap((c) => c.xs);
+        const later = free(b.k);
+        const next = new Set([...live].filter((v) => later.has(v) || !xs.some((a) => a.$ === "var" && a.v === v)));
+        counted(b.vs).forEach((v) => next.add(v));
+        return keeps(xs, later, { ...b, k: go(b.k, next) });
+      }
       case "if": {
         const inner = new Set(live);
         counted(test_binds(b.t)).forEach((v) => inner.add(v));

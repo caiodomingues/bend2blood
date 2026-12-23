@@ -22,16 +22,42 @@ pub fn eff_io_print_err(m: Mem, mut l: Lane, s: u64) -> u64 needs { Sys, std.sys
 
 pub fn eff_io_now(_m: Mem, mut _l: Lane) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
-pub fn eff_io_thread_count(_m: Mem, mut _l: Lane) -> u64 { 1 }
+pub fn eff_io_thread_count(m: Mem, mut _l: Lane) -> u64 { m.jobs.threads }
 
+/// The command line up to +RTS, which starts the runtime's own options.
 priv fn args() -> Vec<std.bytes.Bytes> needs { std.sys.Env } {
     let out: Vec<std.bytes.Bytes> = [std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()]
     let i: u64 = 0
     while std.sys.Env.arg_bytes(i) is .Some(a) {
+        if a.view_of() == b"+RTS" { break }
         out.push(move a)
         i += 1
     }
     out
+}
+
+/// How many threads to use: `+RTS --threads N`, else `most`.
+pub fn thread_option(most: u64) -> u64 needs { Sys, std.sys.Env } {
+    let threads: u64 = most
+    let i: u64 = 0
+    let ours: bool = false
+    while std.sys.Env.arg(i) is .Some(a) {
+        i += 1
+        if !ours {
+            ours = a == "+RTS"
+            continue
+        }
+        if a != "--threads" { stop(b"unknown runtime option") }
+        let n: u64 = 0
+        for c in (std.sys.Env.arg(i) ?? "").chars() {
+            let d: u64 = c.to_u64()
+            n = if d >= 48 && d <= 57 && n < 1000 { n * 10 + d - 48 } else { 0 }
+        }
+        if n == 0 { stop(b"expected a thread count of 1 or more after --threads") }
+        i += 1
+        threads = if n < most { n } else { most }
+    }
+    threads
 }
 
 pub fn eff_io_args(m: Mem, mut l: Lane) -> u64 needs { Sys, std.sys.Env } {

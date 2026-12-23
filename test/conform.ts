@@ -1,8 +1,11 @@
-// Compiles Bend's own test programs, runs them, and compares the output with
-// the `#|` lines in each file. test/known.tsv lists the programs that do not
+// Compiles Bend's own test programs and those in test/programs, runs them, and
+// compares the output with the `#|` lines in each file. test/known.tsv lists the programs that do not
 // pass yet: any other failure, or a listed program that now passes, is an error.
 //
-//   bun test/conform.ts [--update] [--jobs N] [filter ...]
+//   bun test/conform.ts [--release] [--update] [--jobs N] [filter ...]
+//
+// Debug builds find leaks and use after free but never reuse memory; --release
+// tests the builds that do.
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -13,6 +16,9 @@ const ROOT = path.join(import.meta.dir, "..");
 const TESTS = path.join(ROOT, "vendor/bend2/tests");
 const KNOWN = path.join(import.meta.dir, "known.tsv");
 const SUITES = ["run", "compile", "reg", "base", "eval", "io"];
+/** Programs in test/programs run once with each of these numbers of threads. */
+const OWN = "programs";
+const THREADS = [1, 2, 8];
 /** Output of the checker itself, not of a compiled program. */
 const CHECKER = /SOME PROOFS|ALL PROOFS|^Error/m;
 
@@ -21,7 +27,7 @@ type Result = { name: string; status: Status; detail: string };
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { update: { type: "boolean" }, jobs: { type: "string" } },
+  options: { release: { type: "boolean" }, update: { type: "boolean" }, jobs: { type: "string" } },
 });
 const jobs = Number(values.jobs ?? Math.max(1, os.cpus().length - 2));
 
@@ -39,8 +45,9 @@ function run(cmd: string[], cwd: string, seconds: number): Promise<{ code: numbe
 
 const brief = (s: string) => s.trim().split("\n").slice(0, 2).join(" ~ ").replace(/\s+/g, " ").slice(0, 140);
 
-async function check(name: string, dir: string, flags = ["--debug"]): Promise<Result> {
-  const file = path.join(TESTS, name + ".bend");
+async function check(name: string, dir: string, flags = values.release ? [] : ["--debug"]): Promise<Result> {
+  const own = name.startsWith(OWN + "/");
+  const file = path.join(own ? import.meta.dir : TESTS, name + ".bend");
   const lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.startsWith("#|"));
   const want = lines.map((l) => l.slice(2)).join("\n");
   if (CHECKER.test(want)) return { name, status: "skip", detail: "" };
@@ -53,17 +60,20 @@ async function check(name: string, dir: string, flags = ["--debug"]): Promise<Re
   const program = "./" + path.basename(name);
   const b = await run(["blood", "build", "-o", program], dir, 120);
   if (b.code !== 0) return result("build", b.err || b.out);
-  // one stream for both outputs, so that their order is kept
-  const r = await run(["sh", "-c", 'exec "$0" 2>&1', program], dir, 20);
-  if (r.out.includes("nodes leaked")) return result("leak", r.out);
-  // debug builds never reuse memory, so a long program may need a normal one
-  if (r.out.includes("out of memory") && flags.length > 0) return check(name, dir, []);
-  const got = (r.out.replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
-  return got === want ? result("pass") : result("diff", `got ${brief(got)}, want ${brief(want)}`);
+  for (const args of own ? THREADS.map((n) => ["+RTS", "--threads", String(n)]) : [[]]) {
+    // one stream for both outputs, so that their order is kept
+    const r = await run(["sh", "-c", 'exec "$0" "$@" 2>&1', program, ...args], dir, 20);
+    if (r.out.includes("nodes leaked")) return result("leak", r.out);
+    // debug builds never reuse memory, so a long program may need a normal one
+    if (r.out.includes("out of memory") && flags.length > 0) return check(name, dir, []);
+    const got = (r.out.replace(/\n+$/, "") + (r.code === 0 ? "" : `\nexit ${r.code}`)).replace(/^\n+/, "");
+    if (got !== want) return result("diff", [...args, `got ${brief(got)}, want ${brief(want)}`].join(" "));
+  }
+  return result("pass");
 }
 
-const names = SUITES.flatMap((s) =>
-  fs.readdirSync(path.join(TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
+const names = [...SUITES, OWN].flatMap((s) =>
+  fs.readdirSync(path.join(s === OWN ? import.meta.dir : TESTS, s)).filter((f) => f.endsWith(".bend")).sort().map((f) => `${s}/${f.slice(0, -5)}`)
 ).filter((n) => positionals.length === 0 || positionals.some((p) => n.includes(p)));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bend2blood-"));

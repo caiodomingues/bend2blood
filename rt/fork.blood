@@ -1,0 +1,135 @@
+namespace rt
+
+// A fork offers a call to other threads as a job, runs its sibling, then joins:
+// it takes the job back if nobody took it, else waits for the answer. A thread
+// offers at most SLOTS calls at once. Those are its outermost forks, so what
+// others take is large, and all forks below run as plain calls.
+const SLOTS: u64 = 8
+const MAX_THREADS: u64 = 64
+
+// Workers have the 8 MiB stacks that Blood gives its tasks. A call that gets
+// too deep on one goes to the main thread, whose stack is far larger. It takes
+// such calls whenever it waits, and it waits for every job before it ends.
+const WORKER_DEPTH: u64 = 8000
+const NO_LIMIT: u64 = 18446744073709551615
+
+// A job is a node: a closure, its argument, and the answer.
+const PENDING: u64 = 18446744073709551615
+
+pub struct Jobs {
+    /// SLOTS words per thread: jobs that anyone may take, or 0.
+    priv slots: Vec<std.sync.Atomic<u64>>
+    /// One word per thread: a call too deep for that thread.
+    priv deep: Vec<std.sync.Atomic<u64>>
+    priv threads: u64
+    priv stopped: std.sync.Atomic<u64>
+}
+
+pub fn Jobs.new(threads: u64) -> Jobs {
+    let n: u64 = if threads > MAX_THREADS { MAX_THREADS } else { threads }
+    Jobs { slots: Vec.zeroed_atomic_u64(n * SLOTS), deep: Vec.zeroed_atomic_u64(n), threads: n, stopped: std.sync.Atomic.new(0u64) }
+}
+
+pub fn Jobs.threads(j: Jobs) -> u64 { j.threads }
+
+/// The allocator and fork state of one thread. The main thread is number 0.
+pub fn open_thread(m: Mem, id: u64) -> Lane {
+    let l = open()
+    l.id = id
+    l.max_forks = if m.jobs.threads > 1 { SLOTS } else { 0 }
+    l.max_depth = if id == 0 { NO_LIMIT } else { WORKER_DEPTH }
+    l
+}
+
+@inline pub fn can_fork(l: Lane) -> bool { l.forks < l.max_forks }
+@inline pub fn deeper(mut l: Lane) { l.depth += 1 }
+@inline pub fn shallower(mut l: Lane) { l.depth -= 1 }
+@inline pub fn too_deep(l: Lane) -> bool { l.depth > l.max_depth }
+
+priv fn new_job(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {
+    let job: u64 = alloc(m, mut l, 0, 3)
+    put(m, job, 0, f)
+    put(m, job, 1, x)
+    put(m, job, 2, PENDING)
+    job
+}
+
+/// Offers f applied to x.
+pub fn offer(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {
+    let job: u64 = new_job(m, mut l, f, x)
+    let slots: [std.sync.Atomic<u64>] = m.jobs.slots.view_of()
+    slots[l.id * SLOTS + l.forks].store(job, .Release)
+    l.forks += 1
+    job
+}
+
+/// Withdraws the last offer. False if another thread has it.
+pub fn withdraw_offer(m: Mem, mut l: Lane, job: u64) -> bool {
+    l.forks -= 1
+    let slots: [std.sync.Atomic<u64>] = m.jobs.slots.view_of()
+    slots[l.id * SLOTS + l.forks].compare_exchange(job, 0, .AcqRel, .Acquire).1
+}
+
+/// The oldest job of another thread, or 0.
+pub fn steal(m: Mem, l: Lane) -> u64 {
+    if l.id == 0 {
+        for i in 1..m.jobs.threads {
+            let job: u64 = grab(m.jobs.deep.view_of(), i)
+            if job != 0 { return job }
+        }
+    }
+    // a worker that waits near its limit has no room for another job
+    if l.max_depth != NO_LIMIT && l.depth > WORKER_DEPTH / 2 { return 0 }
+    for i in 1..m.jobs.threads {
+        let other: u64 = (l.id + i) % m.jobs.threads
+        for s in 0..SLOTS {
+            let job: u64 = grab(m.jobs.slots.view_of(), other * SLOTS + s)
+            if job != 0 { return job }
+        }
+    }
+    0
+}
+
+priv fn grab(from: [std.sync.Atomic<u64>], i: u64) -> u64 {
+    let job: u64 = from[i].load(.Relaxed)
+    if job != 0 && from[i].compare_exchange(job, 0, .AcqRel, .Relaxed).1 { job } else { 0 }
+}
+
+/// Gives a deep call to the main thread and waits. This thread takes no other
+/// work meanwhile, since that would use more of its stack.
+pub fn hand_over(m: Mem, mut l: Lane, f: u64, x: u64) -> u64 needs { Sys } {
+    let job: u64 = new_job(m, mut l, f, x)
+    let deep: [std.sync.Atomic<u64>] = m.jobs.deep.view_of()
+    deep[l.id].store(job, .Release)
+    let tries: u64 = 0
+    while !is_done(m, job) { pause(mut tries) }
+    answer(m, mut l, job)
+}
+
+/// The thread that ran a job owned its closure and argument; the thread that
+/// offered it owns the rest.
+pub fn finish(m: Mem, job: u64, result: u64) {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    ws[job - NODE + 3].store(result, .Release)
+}
+
+pub fn is_done(m: Mem, job: u64) -> bool {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    ws[job - NODE + 3].load(.Acquire) != PENDING
+}
+
+pub fn answer(m: Mem, mut l: Lane, job: u64) -> u64 needs { Sys } {
+    let result: u64 = field(m, job, 2)
+    consume(m, mut l, job)
+    result
+}
+
+/// Waits a little longer each time, up to a millisecond.
+pub fn pause(mut tries: u64) needs { Sys } {
+    tries += 1
+    if tries < 64 { return }
+    let _ = Sys.usleep(if tries < 164 { 10 } else if tries < 264 { 100 } else { 1000 })
+}
+
+pub fn stop_workers(m: Mem) { m.jobs.stopped.store(1, .Release) }
+pub fn stopped(m: Mem) -> bool { m.jobs.stopped.load(.Acquire) != 0 }

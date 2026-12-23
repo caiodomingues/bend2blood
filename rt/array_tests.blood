@@ -8,7 +8,7 @@ priv fn list_of(m: Mem, mut l: Lane, v: u64) -> u64 needs { Sys } {
 
 test "an array owns its cells" {
     provide { Sys } {
-        let m = Mem.new(1 << 16, true)
+        let m = Mem.new(1 << 16, true, 1)
         let l = open()
         let x1: u64 = list_of(m, mut l, 7)
         let a: u64 = array_new(m, mut l, 3, x1)
@@ -26,7 +26,7 @@ test "an array owns its cells" {
 
 test "a clone does not see later writes" {
     provide { Sys } {
-        let m = Mem.new(1 << 16, true)
+        let m = Mem.new(1 << 16, true, 1)
         let l = open()
         let x3: u64 = array_new(m, mut l, 2, 5)
         let both: u64 = array_clone(m, mut l, x3)
@@ -41,7 +41,7 @@ test "a clone does not see later writes" {
 
 test "halves of a joined array are its parts" {
     provide { Sys } {
-        let m = Mem.new(1 << 16, true)
+        let m = Mem.new(1 << 16, true, 1)
         let l = open()
         let x4: u64 = list_of(m, mut l, 1)
         let low: u64 = array_new(m, mut l, 9, x4)

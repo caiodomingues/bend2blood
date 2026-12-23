@@ -15,6 +15,8 @@ export type Rhs =
   | { $: "call"; f: DefId; xs: Atom[] }
   | { $: "apply"; xs: [Atom, Atom] };
 
+export type Call = Extract<Rhs, { $: "call" }>;
+
 export type Test =
   /** `binds` holds the fields kept at run time; none means an immediate. */
   | { $: "ctor"; tag: number; binds: Local[] }
@@ -33,6 +35,8 @@ export type Body<P extends Phase> =
   | ({ $: "if"; s: Local; t: Test; yes: Body<P>; no: Body<P> | null }
     /** reuse: `yes` reads s again, so the match must not take the last reference. */
     & (P extends "owned" ? { reuse: boolean } : {}))
+  /** Calls that may run at the same time. Each goes to a def in codes. */
+  | { $: "fork"; vs: Local[]; calls: Call[]; k: Body<P> }
   | { $: "ret"; e: Rhs }
   /** A tail call of the def to itself. */
   | { $: "again"; xs: Atom[] }
@@ -84,6 +88,10 @@ export function free(b: Body<"raw">): ReadonlySet<Local> {
     free(b.k).forEach((v) => out.add(v));
     out.delete(b.v);
     use(rhs_atoms(b.e));
+  } else if (b.$ === "fork") {
+    free(b.k).forEach((v) => out.add(v));
+    b.vs.forEach((v) => out.delete(v));
+    b.calls.forEach((c) => use(c.xs));
   } else if (b.$ === "if") {
     free(b.yes).forEach((v) => out.add(v));
     test_binds(b.t).forEach((v) => out.delete(v));

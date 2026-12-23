@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import * as Bend from "../vendor/bend2/bend2/bend.ts";
-import { type Atom, type Body, type Def, type DefId, type Effect, type Local, type Program, type Rhs, free } from "./ir.ts";
+import { type Atom, type Body, type Call, type Def, type DefId, type Effect, type Local, type Program, type Rhs, free } from "./ir.ts";
 import type { Runtime } from "./rt.ts";
 
 // The only module that sees Bend's own types.
@@ -10,7 +10,7 @@ type Of<K> = Extract<Term, { $: K }>;
 type Env = ReadonlyMap<number, Atom>;
 type Raw = Body<"raw">;
 /** Lets waiting for the body that follows them, in evaluation order. */
-type Pending = { v: Local; e: Rhs }[];
+type Pending = ({ v: Local; e: Rhs } | { vs: Local[]; calls: Call[] })[];
 
 export class Rejected extends Error {}
 export class Unsupported extends Error {}
@@ -73,7 +73,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
   };
   const ref = (v: Local): Atom => ({ $: "var", v });
   const word = (n: number | bigint): Atom => ({ $: "word", n: BigInt(n) });
-  const wrap = (pending: Pending, k: Raw): Raw => pending.reduceRight<Raw>((b, { v, e }) => ({ $: "let", v, e, k: b }), k);
+  const wrap = (pending: Pending, k: Raw): Raw => pending.reduceRight<Raw>((b, p) => "e" in p ? { $: "let", ...p, k: b } : { $: "fork", ...p, k: b }, k);
   const bind = (out: Pending, e: Rhs, isWord = false): Atom => {
     const v = local(isWord);
     out.push({ v, e });
@@ -209,12 +209,45 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
 
   function open_let(env: Env, out: Pending, t: Of<"Let">): { env: Env; rest: Term } {
     const next = new Map(env);
+    const live = t.v.map((_, i) => t.q[i]?.$ !== "None");
+    const values = live.filter(Boolean).length > 1 ? fork(env, out, t.v, live) : t.v.map((v, i) => live[i] ? expr(env, out, v) : ZERO);
     const vars = t.k.map((k, i) => {
       const id = -local();
-      next.set(id, t.q[i]?.$ === "None" ? ZERO : expr(env, out, t.v[i]));
+      next.set(id, values[i]);
       return Bend.Var<Bend.HBody>(k, id);
     });
     return { env: next, rest: t.f(vars) };
+  }
+
+  /** The values of a parallel let. Only those that call something are worth a fork. */
+  function fork(env: Env, out: Pending, terms: Term[], live: boolean[]): Atom[] {
+    const heavy: { i: number; body: Raw }[] = [];
+    const values = terms.map((v, i) => {
+      if (!live[i]) return ZERO;
+      const part: Pending = [];
+      const a = expr(env, part, v);
+      if (!part.some((p) => "vs" in p || p.e.$ === "call" || p.e.$ === "apply")) {
+        out.push(...part);
+        return a;
+      }
+      heavy.push({ i, body: wrap(part, { $: "ret", e: { $: "atom", a } }) });
+      return a;
+    });
+    const calls = heavy.map(({ body: b }): Call => {
+      const caps = [...free(b)];
+      // a closure needs an argument, so a call without any gets a dummy one
+      const params = caps.length > 0 ? caps : [local(true)];
+      const id = code(`fork ${local()}`, () => ({ params, body: b }));
+      return { $: "call", f: id, xs: caps.length > 0 ? caps.map(ref) : [ZERO] };
+    });
+    if (calls.length === 1) {
+      values[heavy[0].i] = bind(out, calls[0]);
+    } else if (calls.length > 1) {
+      const vs = calls.map(() => local());
+      out.push({ vs, calls });
+      heavy.forEach(({ i }, n) => values[i] = ref(vs[n]));
+    }
+    return values;
   }
 
   /** Lowers t applied to args, in tail position. `self` is the def being compiled. */
@@ -244,7 +277,7 @@ export function lower(book: Bend.Book, rt: Runtime): Program<"raw"> {
     }
     const a = expr(env, out, tm);
     const last = out.at(-1);
-    if (last && a.$ === "var" && a.v === last.v) {
+    if (last && "e" in last && a.$ === "var" && a.v === last.v) {
       out.pop();
       return wrap(out, { $: "ret", e: last.e });
     }

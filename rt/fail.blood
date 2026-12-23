@@ -10,6 +10,7 @@ pub const TOO_MANY_COPIES: [u8] = b"a value has more than 2^24-1 live copies: ke
 pub shareable extern service Sys {
     fn write(fd: i32, bytes: [u8]) -> i64 = "write";
     fn exit(code: i32) = "_exit";
+    fn usleep(us: u32) -> i32 = "usleep";
     fn exp(x: f64) -> f64 = "exp";
     fn log(x: f64) -> f64 = "log";
     fn log2(x: f64) -> f64 = "log2";
