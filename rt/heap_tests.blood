@@ -216,3 +216,94 @@ test "a node can have hundreds of fields" {
         assert m.live() == 0
     }
 }
+
+/// A list of n numbers from `from`: tag 1, the number, the rest.
+priv fn count_up(m: Mem, mut l: Lane, from: u64, n: u64, end: u64) -> u64 needs { Sys } {
+    let list: u64 = end
+    for i in 0..n { list = duo(m, mut l, from + n - 1 - i, list) }
+    list
+}
+
+test "same compares numbers, trees and tags" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true, 1)
+        let l = open()
+        assert same(m, mut l, 5, 5)
+        assert !same(m, mut l, 5, 6)
+        let a: u64 = build(m, mut l, 4)
+        let b: u64 = build(m, mut l, 4)
+        let c: u64 = build(m, mut l, 5)
+        assert same(m, mut l, a, a)
+        assert same(m, mut l, a, b)
+        assert !same(m, mut l, a, c)
+        assert !same(m, mut l, a, 1)
+        assert !same(m, mut l, 1, a)
+        let (x, y) = (alloc(m, mut l, 1, 1), alloc(m, mut l, 2, 1))
+        put(m, x, 0, 7)
+        put(m, y, 0, 7)
+        assert !same(m, mut l, x, y)
+        for v in [a, b, c, x, y] { sink(m, mut l, v) }
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}
+
+test "same finds a difference at any place of a list" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true, 1)
+        let l = open()
+        let a: u64 = count_up(m, mut l, 0, 50, 0)
+        let lists: Vec<u64> = [count_up(m, mut l, 0, 51, 0), count_up(m, mut l, 0, 49, 0), count_up(m, mut l, 1, 50, 0), count_up(m, mut l, 0, 50, 9)]
+        let twin: u64 = count_up(m, mut l, 0, 50, 0)
+        assert same(m, mut l, a, twin)
+        for b in lists {
+            assert !same(m, mut l, a, b)
+            assert !same(m, mut l, b, a)
+            sink(m, mut l, b)
+        }
+        // a call that found a difference leaves nothing for the next one
+        assert same(m, mut l, a, twin)
+        sink(m, mut l, a)
+        sink(m, mut l, twin)
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}
+
+test "same needs no native stack for a list of a million cells" {
+    provide { Sys } {
+        let m = Mem.new(1 << 24, true, 1)
+        let l = open()
+        let a: u64 = count_up(m, mut l, 0, 1000000, 0)
+        let b: u64 = count_up(m, mut l, 0, 1000000, 0)
+        let c: u64 = count_up(m, mut l, 0, 1000000, 1)
+        assert same(m, mut l, a, b)
+        assert !same(m, mut l, a, c)
+        for v in [a, b, c] { sink(m, mut l, v) }
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}
+
+test "same compares the depth and the cells of arrays" {
+    provide { Sys } {
+        let m = Mem.new(1 << 16, true, 1)
+        let l = open()
+        let list: u64 = count_up(m, mut l, 0, 3, 0)
+        keep(m, list, 2)
+        let a: u64 = array_new(m, mut l, 3, list)
+        let b: u64 = array_new(m, mut l, 3, list)
+        let c: u64 = array_new(m, mut l, 2, list)
+        assert same(m, mut l, a, b)
+        assert !same(m, mut l, a, c)
+        let v0: u64 = count_up(m, mut l, 0, 3, 0)
+        b = array_set(m, mut l, b, 7, v0)
+        assert same(m, mut l, a, b)
+        let v1: u64 = count_up(m, mut l, 0, 3, 1)
+        b = array_set(m, mut l, b, 7, v1)
+        assert !same(m, mut l, a, b)
+        for v in [a, b, c] { sink(m, mut l, v) }
+        close(m, mut l)
+        assert m.live() == 0
+    }
+}

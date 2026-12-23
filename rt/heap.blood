@@ -338,6 +338,33 @@ pub fn consume(m: Mem, mut l: Lane, node: u64) needs { Sys } {
     }
 }
 
+/// Whether two values of one type are built alike, without owning them. Floats
+/// compare by their bits. No closure may be inside: equal functions can differ.
+/// Iterative, like sink_node.
+pub fn same(m: Mem, mut l: Lane, a: u64, b: u64) -> bool {
+    let ws: [std.sync.Atomic<u64>] = m.w.view_of()
+    l.work.push(a)
+    l.work.push(b)
+    while l.work.len() > 0 {
+        let n: u64 = l.work.len()
+        let (x, y) = (l.work[n - 2], l.work[n - 1])
+        l.work.truncate(n - 2)
+        if x == y { continue }
+        // the word of a node says its tag, or the depth of an array
+        let alike: bool = is_node(x) && is_node(y) && tag(x) == tag(y) && arity(head(ws, at(x))) == arity(head(ws, at(y)))
+        if !alike {
+            l.work.truncate(0)
+            return false
+        }
+        // the header of a node without checks has no tag, but its width is right
+        for f in 0..width(head(ws, at(x))) {
+            l.work.push(get(ws, x, f))
+            l.work.push(get(ws, y, f))
+        }
+    }
+    true
+}
+
 /// Frees a block. Of its header h, only what class_of reads matters.
 @inline(always) priv fn release(m: Mem, w: [std.sync.Atomic<u64>], mut l: Lane, i: u64, h: u64) {
     if CHECKED {
