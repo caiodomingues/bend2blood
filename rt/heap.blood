@@ -13,12 +13,14 @@ const MAX_REFS: u64 = 16777215
 const DEAD: u64 = 18446744069414584320
 const LOW: u64 = 4294967295
 /// Nodes start below 2^30, and a heap of WORDS has room for the fields of one at
-/// any index. LLVM then needs no bounds checks.
+/// any index. LLVM then needs no bounds checks, where the heap is FIXED.
 const INDEX: u64 = 1073741823
 pub const WORDS: u64 = 1073807360
 const TAG_AT: u64 = 32
 /// Whether to look for use after free. The compiler turns it off in release builds.
 const CHECKED: bool = true
+/// Whether every heap has WORDS words, see heap_words.
+const FIXED: bool = !CHECKED && std.os.target() is .MacOs
 const CHUNK: u64 = 4096
 // Free lists: one per field count below FIELDS, then one per power of two for
 // arrays and wider nodes.
@@ -140,8 +142,8 @@ priv fn next_version(old: u64) -> u64 { ((old >> 32).wrapping_add(1) & LOW) << 3
 @inline(always) priv fn at(node: u64) -> u64 { node & INDEX }
 
 /// The heap as a slice. Generated code takes it once per function and passes it
-/// as w. In release builds LLVM knows its length.
-@inline(always) pub fn words(m: Mem) -> [std.sync.Atomic<u64>] { if CHECKED { m.w.view_of() } else { m.w.view_of()[0..WORDS] } }
+/// as w. Where the heap is FIXED LLVM knows its length.
+@inline(always) pub fn words(m: Mem) -> [std.sync.Atomic<u64>] { if FIXED { m.w.view_of()[0..WORDS] } else { m.w.view_of() } }
 
 @inline(always) priv fn read(w: [std.sync.Atomic<u64>], i: u64) -> u64 { w[i].load(.Relaxed) }
 @inline(always) priv fn write(w: [std.sync.Atomic<u64>], i: u64, v: u64) { w[i].store(v, .Relaxed) }
@@ -227,7 +229,7 @@ pub fn alloc(m: Mem, mut l: Lane, tag: u64, fields: u64) -> u64 needs { Sys } { 
 }
 
 @inline(never) priv fn bump(m: Mem, mut l: Lane, size: u64) -> u64 needs { Sys } {
-    let limit: u64 = if CHECKED { m.w.len() } else { INDEX + 1 }
+    let limit: u64 = if m.w.len() < WORDS { m.w.len() } else { INDEX + 1 }
     if size > FIELDS {
         // index 0 must stay unused, as below
         let big: u64 = m.top.fetch_add(size + 1, .Relaxed) + 1

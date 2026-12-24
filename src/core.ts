@@ -212,7 +212,10 @@ export function lower(book: Bend.Book, rt: Runtime, goal: Goal): Program<"raw"> 
   function effect(k: string): { params: Local[]; body: Raw } {
     const d = tld(k);
     const c = c_file(k, d.i!, rt);
-    if (c && "error" in c) throw c.error === "none" ? new Rejected(`Error: no .c import: ${k}`) : new Unsupported(`effect ${k}`);
+    if (c && "error" in c) {
+      if (c.error === "base") throw new Unsupported(`effect ${k}`);
+      throw new Rejected(c.error === "none" ? `Error: no .c import: ${k}` : `Error: a file that ${k} imports does not exist`);
+    }
     if (c) c_files.add(c.path, d.m ?? "");
     const params = doms(k).filter(is_live).map((x) => local(shape(x[2])));
     const tag = EFFECT_TAG + effects.size;

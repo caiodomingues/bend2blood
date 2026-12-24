@@ -101,6 +101,7 @@ priv fn launch(argv: Vec<str>) -> Child needs { Posix, std.sys.ProcSys, std.sys.
         check(Posix.actions_dup(mut actions, pipes[0].read, 0))?
         check(Posix.actions_dup(mut actions, pipes[1].write, 1))?
         check(Posix.actions_dup(mut actions, pipes[2].write, 2))?
+        if !(std.os.target() is .MacOs) { check(Posix.actions_close_from(mut actions, 3))? }
         check(Posix.attrs_defaults(mut attrs, signals))?
         check(Posix.attrs_flags(mut attrs, if std.os.target() is .MacOs { SPAWN_SETSIGDEF | SPAWN_CLOEXEC_DEFAULT } else { SPAWN_SETSIGDEF }))?
         let pid = std.sys.SpawnPid { value: 0 }

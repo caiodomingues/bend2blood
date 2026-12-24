@@ -52,6 +52,12 @@ Workers are Blood tasks, with 8 MiB stacks, because Blood does not let threads c
 
 Bend programs recurse as deep as their data. They run on a thread with 4 GiB of reserved stack, and the system only commits the pages in use. The first design used an explicit stack instead, at about 1.45 times the cost of native recursion in a tree probe.
 
+## Memory on Linux
+
+macOS lets a program reserve far more memory than the machine has. By default Linux refuses any single reservation larger than its memory and swap, unless it is made with `MAP_NORESERVE`. The runtime maps the stack that way, as Bend does. A recursion without an end uses the whole stack before it stops, so on a machine with less than about 9 GiB the stack is half of what fits. The system would kill the program first otherwise.
+
+Blood allocates the heap, and has no way to ask for the flag or to use memory that C reserved. So on Linux the program starts with the largest heap that the system accepts, up to the 8 GiB it has on macOS. The size is then not known when compiling, and LLVM keeps its bounds checks: about 5% more time, up to 9%, in six of the benchmarks.
+
 ## Libraries
 
 With `--lib`, lowering starts from the exported defs. The printer writes a function with Blood types for each one, in a namespace apart from the code, so that a def named `join` does not clash with the runtime. The names of `rt` and of its C functions start with the package, so that a program can have two libraries.

@@ -10,6 +10,7 @@ struct ThreadAttr { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
 pub extern service Threads {
     fn attr_init(mut attr: ThreadAttr) -> i32 = "pthread_attr_init";
     fn attr_stack(mut attr: ThreadAttr, bytes: u64) -> i32 = "pthread_attr_setstacksize";
+    fn attr_stack_at(mut attr: ThreadAttr, at: u64, bytes: u64) -> i32 = "pthread_attr_setstack";
     fn create(mut id: u64, mut attr: ThreadAttr, start: std.ffi.CFn<u64>, arg: u64) -> i32 = "pthread_create";
     fn detach(id: u64) -> i32 = "pthread_detach";
     fn join(id: u64, result: Option<std.ffi.Ptr<u8>>) -> i32 = "pthread_join";
@@ -19,10 +20,16 @@ pub extern service Threads {
 pub fn start(entry: std.ffi.CFn<u64>, stack_bytes: u64) needs { Sys, Threads } {
     let attr = ThreadAttr { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0 }
     let id: u64 = 0
-    let ready: bool = Threads.attr_init(mut attr) == 0 && Threads.attr_stack(mut attr, stack_bytes) == 0
+    let ready: bool = Threads.attr_init(mut attr) == 0 && large_stack(mut attr, stack_bytes)
         && Threads.create(mut id, mut attr, entry, 0) == 0
     if !ready { stop(b"cannot start a thread with a large stack") }
     let _ = Threads.join(id, .None)
+}
+
+priv fn large_stack(mut attr: ThreadAttr, bytes: u64) -> bool needs { Sys, Threads } {
+    if std.os.target() is .MacOs { return Threads.attr_stack(mut attr, bytes) == 0 }
+    let at: u64 = stack_at(bytes) ?? return false
+    Threads.attr_stack_at(mut attr, at, bytes) == 0
 }
 
 /// Runs a C callback on a thread that nobody waits for.

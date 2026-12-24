@@ -49,6 +49,8 @@ pub extern service Posix {
     fn actions_init(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_init";
     fn actions_destroy(mut actions: std.sys.SpawnActions) -> i32 = "posix_spawn_file_actions_destroy";
     fn actions_dup(mut actions: std.sys.SpawnActions, from: i32, to: i32) -> i32 = "posix_spawn_file_actions_adddup2";
+    /// Linux only.
+    fn actions_close_from(mut actions: std.sys.SpawnActions, from: i32) -> i32 = "posix_spawn_file_actions_addclosefrom_np";
     fn attrs_init(mut attrs: std.sys.SpawnAttrs) -> i32 = "posix_spawnattr_init";
     fn attrs_destroy(mut attrs: std.sys.SpawnAttrs) -> i32 = "posix_spawnattr_destroy";
     fn attrs_flags(mut attrs: std.sys.SpawnAttrs, flags: i16) -> i32 = "posix_spawnattr_setflags";

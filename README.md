@@ -18,7 +18,9 @@ Not planned: GPU execution. A Bend `!` call runs on the CPU.
 
 ## Use
 
-Needs [Bun](https://bun.sh) and Blood 0.0.19.
+Needs [Bun](https://bun.sh) and Blood 0.0.19, on macOS (arm64) or Linux (arm64 or x86-64, the latter tested only under emulation). Programs with effects in C, and libraries, also need clang.
+
+On Linux a program can use up to 8 GiB for its data, or most of the memory and swap if the machine has less.
 
 ```sh
 git clone --recurse-submodules https://github.com/caiodomingues/bend2blood
@@ -91,7 +93,7 @@ pub fn main() -> u8 {
 ```
 
 - `Nat` becomes `u64`, `U32` becomes `u32`, `Bool` becomes `bool`, and a pair becomes a tuple. Functions with other types cannot be exported yet.
-- What would end a Bend program, such as a `Nat` past 2^48-1 or no memory left, fails with `Stopped` instead. Recursion without an end still crashes the app, once it has used 4 GiB of stack.
+- What would end a Bend program, such as a `Nat` past 2^48-1 or no memory left, fails with `Stopped` instead. Recursion without an end still crashes the app, once it has used its stack, which is at most 4 GiB.
 - Each call sets up its own memory, which takes about 60 microseconds. Export a function that does a lot of work, not one to call in a tight loop.
 - A call runs on the thread that made it, also where the Bend code forks. Several threads can call at once.
 - Needs arm64 or x86-64, and clang to build.

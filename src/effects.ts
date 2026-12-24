@@ -5,7 +5,7 @@ import type { Runtime } from "./rt.ts";
 /** What C code can name with CID: a constructor, an effect that the program uses, or any other def. */
 export type Named = { $: "ctor"; tag: number; fields: number; packed: boolean } | { $: "effect"; id: number } | { $: "def" };
 
-const BASE_EFFECTS = path.join(import.meta.dir, "../vendor/bend2/bend2/effs") + path.sep;
+const BASE_EFFECTS = fs.realpathSync(path.join(import.meta.dir, "../vendor/bend2/bend2/effs")) + path.sep;
 /** Effects of Base whose own C file needs nothing that foreign/effects.c lacks. */
 const IN_C = new Set(["IO.zone"]);
 
@@ -29,8 +29,9 @@ const INTERNAL = new RegExp(`(?<![\\w$])(${`
 `.trim().split(/\s+/).join("|")})(?![\\w$])`);
 
 /** The path of the C file that Bend would use, or null if this effect is rt's to run. */
-export function c_file(k: string, imports: string[], rt: Runtime): { path: string } | { error: "none" | "base" } | null {
-  const base = imports.some((f) => path.resolve(f).startsWith(BASE_EFFECTS));
+export function c_file(k: string, imports: string[], rt: Runtime): { path: string } | { error: "none" | "base" | "missing" } | null {
+  if (!imports.every((f) => fs.existsSync(f))) return { error: "missing" };
+  const base = imports.some((f) => fs.realpathSync(f).startsWith(BASE_EFFECTS));
   if (base && rt.effect(k)) return null;
   const file = imports.find((f) => f.endsWith(".c"));
   if (!file) return { error: "none" };

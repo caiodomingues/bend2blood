@@ -8,10 +8,10 @@ export type PrintOptions = {
   debug: boolean;
 };
 
-/** The heap is reserved, not touched: 8 GiB of address space. */
-const HEAP_WORDS = "rt.WORDS";
+/** The heap is reserved, not touched: 8 GiB of address space, less on a Linux machine with less memory. */
+const HEAP_WORDS = "rt.heap_words(rt.WORDS)";
 /** Without reuse a long program would fill the memory of the machine. */
-const DEBUG_WORDS = 2 ** 27;
+const DEBUG_WORDS = `rt.heap_words(${2 ** 27})`;
 /** Bytes reserved for recursion. An endless one touches all of it before it stops. */
 const STACK = 2 ** 32;
 const DEBUG_STACK = 2 ** 30;
@@ -477,7 +477,7 @@ ${opts.debug ? "rt.drain(m, mut l, mut io)\n" : ""}rt.end_loop(io, 0)`;
       ...outs.map((_, i) => `let o${i}_: u64 = 0`),
       `let message: [u8; ${MESSAGE}] = [0; ${MESSAGE}]`,
       "let length: i64 = rt.Sys.call(|_ctx: std.ffi.Ctx| -> () {", ...body,
-      `}, std.ffi.Ctx.null(), mut message, ${opts.debug ? DEBUG_STACK : STACK})`,
+      `}, std.ffi.Ctx.null(), mut message, rt.stack_bytes(${opts.debug ? DEBUG_STACK : STACK}))`,
       "if length != 0 { fail Stopped { why: rt.reason(message, length) } }",
       value, "}",
     ].join("\n");
@@ -536,7 +536,7 @@ rt.quit(70)
 extern service Entry { @c_symbol("bend_main") fn main() -> std.ffi.CFn<u64>; }
 
 pub fn main() -> u8 {
-provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), ${opts.debug ? DEBUG_STACK : STACK}) }
+provide { Entry, rt.Sys, rt.Threads } { rt.start(Entry.main(), rt.stack_bytes(${opts.debug ? DEBUG_STACK : STACK})) }
 0
 }
 `;

@@ -1,0 +1,40 @@
+namespace rt
+
+// Memory that is reserved and mostly never used. macOS always gives it. By
+// default Linux refuses a reservation larger than its memory and swap, unless
+// it has MAP_NORESERVE, which Blood's allocator does not set.
+
+const READ_WRITE: i32 = 3
+const NO_ACCESS: i32 = 0
+/// MAP_PRIVATE | MAP_ANONYMOUS, and MAP_NORESERVE | MAP_STACK, on Linux.
+const FRESH: i32 = 34
+const UNBACKED: i32 = 147456
+/// At least a page on every system.
+const GUARD: u64 = 65536
+
+/// How many words a heap can have here, at most `most`. An eighth more must
+/// fit, for everything else that the program allocates.
+pub fn heap_words(most: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return most }
+    let words: u64 = most
+    loop {
+        let bytes: u64 = words * 9
+        let at: i64 = Sys.map(0, bytes, READ_WRITE, FRESH, -1, 0)
+        if at != -1 { let _ = Sys.unmap(at.to_u64(), bytes) }
+        if at != -1 || words < 1048576 { return words }
+        words -= words / 8
+    }
+}
+
+/// How large a stack can be here, at most `most`: half of what fits, because a
+/// recursion without an end uses all of it before it stops.
+pub fn stack_bytes(most: u64) -> u64 needs { Sys } { heap_words(most / 4) * 4 }
+
+/// The address of a stack for Linux, whose first GUARD bytes stop the program
+/// when a recursion reaches them. None if there is no room.
+pub fn stack_at(bytes: u64) -> Option<u64> needs { Sys } {
+    let at: i64 = Sys.map(0, bytes, READ_WRITE, FRESH | UNBACKED, -1, 0)
+    if at == -1 { return .None }
+    if Sys.protect(at.to_u64(), GUARD, NO_ACCESS) != 0 { return .None }
+    .Some(at.to_u64())
+}

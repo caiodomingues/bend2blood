@@ -12,6 +12,9 @@ pub shareable extern service Sys {
     fn write(fd: i32, bytes: [u8]) -> i64 = "write";
     fn exit(code: i32) = "_exit";
     fn usleep(us: u32) -> i32 = "usleep";
+    fn map(at: u64, bytes: u64, access: i32, flags: i32, fd: i32, offset: i64) -> i64 = "mmap";
+    fn unmap(at: u64, bytes: u64) -> i32 = "munmap";
+    fn protect(at: u64, bytes: u64, access: i32) -> i32 = "mprotect";
     fn exp(x: f64) -> f64 = "exp";
     fn log(x: f64) -> f64 = "log";
     fn log2(x: f64) -> f64 = "log2";
