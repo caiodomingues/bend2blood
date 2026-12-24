@@ -18,7 +18,7 @@ Not planned: GPU execution. A Bend `!` call runs on the CPU.
 
 ## Use
 
-Needs [Bun](https://bun.sh) and Blood 0.0.19, on macOS (arm64) or Linux (arm64 or x86-64, the latter tested only under emulation). Programs with effects in C, and libraries, also need clang.
+Needs [Bun](https://bun.sh) and Blood 0.0.22, on macOS (arm64) or Linux (arm64 or x86-64, the latter tested only under emulation). Programs with effects in C, and libraries, also need clang.
 
 On Linux a program can use up to 8 GiB for its data, or most of the memory and swap if the machine has less.
 

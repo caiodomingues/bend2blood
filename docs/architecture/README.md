@@ -1,6 +1,6 @@
 # Architecture
 
-Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.19.
+Written against Bend 2.0.41 (commit `6dda209`) and Blood 0.0.22.
 
 ## Pipeline
 
